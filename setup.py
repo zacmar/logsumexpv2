@@ -1,18 +1,21 @@
 from setuptools import setup
+import os
 from torch.utils.cpp_extension import BuildExtension, CUDAExtension
 
+os.environ['CC'] = 'g++-11'
+os.environ['CXX'] = 'g++-11'
 setup(
-    name='logsumexp',
-    packages=['logsumexp'],
-    package_dir={'logsumexp': './logsumexp'},
-    ext_package='logsumexp_cuda_ext',
+    name='logsumexpv2',
+    packages=['logsumexpv2'],
+    package_dir={'logsumexpv2': './logsumexpv2'},
+    ext_package='logsumexpv2_cuda_ext',
     ext_modules=[
         CUDAExtension(
             'act',
             sources=['act.cpp', 'act_kernel.cu'],
             extra_compile_args={
-                'cxx': [],
-                'nvcc': ['-O3', '-arch=sm_75']
+                'cxx': ['-DGLOG_USE_GLOG_EXPORT'],
+                'nvcc': ['-DGLOG_USE_GLOG_EXPORT']
             }
         )
     ],

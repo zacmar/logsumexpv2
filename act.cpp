@@ -1,5 +1,6 @@
 #include <torch/extension.h>
 #include <vector>
+#define GLOG_USE_GLOG_EXPORT
 
 // CUDA forward declarations
 std::vector<torch::Tensor> cuda_logsumexp_pot_act_forward(

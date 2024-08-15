@@ -3,11 +3,6 @@
 #include <cuda_runtime.h>
 #include <vector>
 
-#include <iostream>
-
-
-#include "stdio.h"
-
 // for debugging
 // #define CUDA_ERROR_CHECK
 // #define CUDA_TIMING
@@ -68,8 +63,8 @@ template <typename T>
 __global__ void cuda_logsumexp_pot_act_forward_kernel(
   const torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> x,
   const torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> weight,
-  const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> mu,
-  const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> sigma,
+  const torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> mu,
+  const torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> sigma,
   torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> max_exponent,
   torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> f,
   torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> f_prime)
@@ -85,11 +80,11 @@ __global__ void cuda_logsumexp_pot_act_forward_kernel(
 
   const int Nw = weight.size(1);
   const T x_v = x[ic][ix];
-  T s2 = sigma[ic] * sigma[ic];
   T loc_max_exponent = log(0.);
   for (auto i = 0; i < Nw; ++i)
   {
-    const auto d = x_v - mu[i];
+    const auto d = x_v - mu[ic][i];
+    const auto s2 = sigma[ic][i] * sigma[ic][i];
     const auto exponent = -(d * d) / (2 * s2);
     loc_max_exponent = max(loc_max_exponent, exponent);
   }
@@ -98,15 +93,16 @@ __global__ void cuda_logsumexp_pot_act_forward_kernel(
   T wexpd = 0.;
   for (auto i = 0; i < Nw; ++i)
   {
-    const auto d = x_v - mu[i];
+    const auto d = x_v - mu[ic][i];
+    const auto s2 = sigma[ic][i] * sigma[ic][i];
     const auto exponent = -(d * d) / (2 * s2);
     static constexpr T sqrt_2pi = 2.5066282746310002;
-    const auto w_exp = weight[ic][i] * exp(exponent - loc_max_exponent) / (sqrt_2pi * sigma[ic]);
+    const auto w_exp = weight[ic][i] * exp(exponent - loc_max_exponent) / (sqrt_2pi * sigma[ic][i]);
     wexp += w_exp;
-    wexpd += w_exp * d;
+    wexpd += w_exp * d / s2;
   }
   f[ic][ix] = -(log(wexp) + loc_max_exponent);
-  f_prime[ic][ix] = wexpd / (wexp * s2);
+  f_prime[ic][ix] = wexpd / wexp;
   max_exponent[ic][ix] = loc_max_exponent;
 }
 
@@ -116,12 +112,13 @@ __global__ void cuda_logsumexp_pot_act_backward_kernel(
   const torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> weight,
   const torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> grad_out,
   const torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> grad_out_prime,
-  const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> mu,
-  const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> sigma,
+  const torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> mu,
+  const torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> sigma,
   const torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> max_exponent,
   torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> x_grad_out,
   torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> w_grad_out,
-  torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> sigma_grad_out)
+  torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> sigma_grad_out,
+  torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> mu_grad_out)
 {
   const int ix = blockIdx.x * blockDim.x + threadIdx.x;
   const int ic = blockIdx.y * blockDim.y + threadIdx.y;
@@ -139,42 +136,53 @@ __global__ void cuda_logsumexp_pot_act_backward_kernel(
   const auto grad_out_prime_v = grad_out_prime[ic][ix];
   const auto max_exponent_v = max_exponent[ic][ix];
 
-  T s2 = sigma[ic] * sigma[ic];
-  T s3 = s2 * sigma[ic];
-
   T wexp = 0.;
   T wexpd = 0.;
-  T wexpd2 = 0.;
-  T wexpd3 = 0.;
+  T wexpdp = 0.;
   for (auto i = 0; i < Nw; ++i)
   {
-    const auto d = x_v - mu[i];
+    const auto d = x_v - mu[ic][i];
+    const auto sigma_v = sigma[ic][i];
     const auto d2 = d * d;
+    const auto s2 = sigma_v * sigma_v;
+    const auto s3 = s2 * sigma_v;
     const auto exponent = -d2 / (2 * s2);
-    const auto w_exp = weight[ic][i] * exp(exponent - max_exponent_v);
+    static constexpr T sqrt_2pi = 2.5066282746310002;
+    const auto w_exp = weight[ic][i] * exp(exponent - max_exponent_v) / (sqrt_2pi * sigma[ic][i]);
     wexp += w_exp;
-    wexpd += w_exp * d;
-    wexpd2 += w_exp * d2;
-    wexpd3 += w_exp * d * d2;
+    wexpd += w_exp * d / s2;
+    wexpdp += w_exp * (d2 / s2 / s2 - 1 / s2);
+
   }
-  const T dxf = wexpd / (wexp * s2);
-  const T dxdxf = 1 / s2 + dxf * dxf - (wexpd2 / wexp) / (s2 * s2);
+  const T dxf = wexpd / wexp;
+  const T dxdxf = dxf * dxf - wexpdp / wexp;
   x_grad_out[ic][ix] = dxf * grad_out_v + dxdxf * grad_out_prime_v;
 
-  const auto dsf = (s2 * wexp - wexpd2) / wexp / s3;
-  const auto dsdxf = (wexpd3 / sigma[ic] * wexp - wexpd * (2 * sigma[ic] * wexp + wexpd2 / sigma[ic])) / (s2 * s2 * wexp * wexp);
-  const T grad_sigma = dsf * grad_out_v + dsdxf * grad_out_prime_v;
 
-  atomicAdd(&(sigma_grad_out[ic]), grad_sigma);
-
+  // we use dxf here so we cant do these computations in the loop above
+  // maybe there is something smarter to do here
   for (auto i = 0; i < Nw; ++i)
   {
-    const auto d = x_v - mu[i];
-    const auto ee = exp(-(d * d) / (2 * s2) - max_exponent_v);
-    const auto dwf = -ee / wexp;
+    const auto d = x_v - mu[ic][i];
+    const auto d2 = d * d;
+    const auto sigma_v = sigma[ic][i];
+    const auto s2 = sigma_v * sigma_v;
+    const auto s3 = s2 * sigma_v;
+    const auto ee = exp(-d2 / (2 * s2) - max_exponent_v);
+    static constexpr T sqrt_2pi = 2.5066282746310002;
+    const auto w_exp = weight[ic][i] * ee / (sqrt_2pi * sigma_v);
+
+    const auto dwf = -ee / wexp / (sqrt_2pi * sigma_v);
     const auto dwdxf = dwf * (dxf - d / s2);
-    T grad_w = dwf * grad_out_v + dwdxf * grad_out_prime_v;
-    atomicAdd(&(w_grad_out[ic][i]), grad_w);
+    atomicAdd(&(w_grad_out[ic][i]), dwf * grad_out_v + dwdxf * grad_out_prime_v);
+
+    const auto dmf = -(d * w_exp) / s2 / wexp;
+    const auto dmdxf = dxf * dmf + (w_exp * d2 / s2 / s2 - w_exp / s2) / wexp;
+    atomicAdd(&(mu_grad_out[ic][i]), dmf * grad_out_v + dmdxf * grad_out_prime_v);
+
+    const auto dsf = -(w_exp * d2 / s2 / s2 - w_exp / s2) / wexp * sigma_v;
+    const auto dsdxf = dxf * dsf + sigma_v * w_exp * d * (d2 - 3 * s2) / (s3 * s3 * wexp);
+    atomicAdd(&(sigma_grad_out[ic][i]), dsf * grad_out_v + dsdxf * grad_out_prime_v);
   }
 }
 
@@ -213,8 +221,8 @@ std::vector<torch::Tensor> cuda_logsumexp_pot_act_forward(
     cuda_logsumexp_pot_act_forward_kernel<scalar_t><<<numBlocks, blockSize>>>(
       xc.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
       weight.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
-      mu.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
-      sigma.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
+      mu.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
+      sigma.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
       max_exponent.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
       out.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
       out_prime.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>()
@@ -267,6 +275,7 @@ std::vector<torch::Tensor> cuda_logsumexp_pot_act_backward(
   auto x_grad_out = torch::zeros_like(xc);
   auto w_grad_out = torch::zeros_like(weight);
   auto sigma_grad_out = torch::zeros_like(sigma);
+  auto mu_grad_out = torch::zeros_like(mu);
 
   const dim3 blockSize(64, 16, 1);
   const dim3 numBlocks((xc.size(1)+blockSize.x-1) / blockSize.x,
@@ -278,12 +287,13 @@ std::vector<torch::Tensor> cuda_logsumexp_pot_act_backward(
       weight.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
       grad_outc.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
       grad_out_primec.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
-      mu.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
-      sigma.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
+      mu.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
+      sigma.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
       max_exponent.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
       x_grad_out.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
       w_grad_out.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
-      sigma_grad_out.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>()
+      sigma_grad_out.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
+      mu_grad_out.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>()
       );
   }));
   cudaSafeCall(cudaGetLastError());
@@ -296,6 +306,7 @@ std::vector<torch::Tensor> cuda_logsumexp_pot_act_backward(
   return {
     x_grad_out.reshape({C, B, H, W}).permute({1, 0, 2, 3}).contiguous(),
     w_grad_out,
+    mu_grad_out,
     sigma_grad_out
   };
 }
