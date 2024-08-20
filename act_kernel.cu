@@ -112,7 +112,7 @@ __global__ void cuda_categorical_sampler_kernel(
   const torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> weight,
   const torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> mu,
   const torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> sigma,
-  torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> max_exponent,
+  torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> uniform,
   torch::PackedTensorAccessor32<long,2,torch::RestrictPtrTraits> out)
 {
   const int ix = blockIdx.x * blockDim.x + threadIdx.x;
@@ -121,11 +121,11 @@ __global__ void cuda_categorical_sampler_kernel(
   const int C = x.size(0);
   const int N = x.size(1);
 
+  // Execution guard
   if(ic >= C || ix >= N)
     return;
 
-  out[ic][ix] = ic + ix;
-  /*
+  // Compute the maximum exponent
   const int Nw = weight.size(1);
   const T x_v = x[ic][ix];
   T loc_max_exponent = log(0.);
@@ -137,6 +137,7 @@ __global__ void cuda_categorical_sampler_kernel(
     loc_max_exponent = max(loc_max_exponent, exponent);
   }
 
+  /*
   T wexp = 0.;
   T wexpd = 0.;
   for (auto i = 0; i < Nw; ++i)
@@ -313,11 +314,10 @@ torch::Tensor cuda_categorical_sampler(
   auto xc = torch::permute(x, {1, 0, 2, 3}).contiguous().reshape({C, B*H*W});
 
   // Generate uniform random numbers for the sampler
-  auto u = torch::rand_like(xc);
+  auto uniform = torch::rand_like(xc);
 
   auto options = torch::TensorOptions().dtype(torch::kInt64).device(xc.device());
   auto out = torch::zeros({C, B*H*W}, options);
-  auto max_exponent = torch::empty({C, B*H*W}, xc.options());
 
   const dim3 blockSize(1024, 1, 1);
   const dim3 numBlocks((xc.size(1)+blockSize.x-1) / blockSize.x,
@@ -329,7 +329,7 @@ torch::Tensor cuda_categorical_sampler(
       weight.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
       mu.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
       sigma.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
-      max_exponent.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
+      uniform.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
       out.packed_accessor32<long,2,torch::RestrictPtrTraits>()
       );
   }));
