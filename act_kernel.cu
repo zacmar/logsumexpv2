@@ -137,9 +137,8 @@ __global__ void cuda_categorical_sampler_kernel(
     loc_max_exponent = max(loc_max_exponent, exponent);
   }
 
-  /*
+  // Compute the accumulator
   T wexp = 0.;
-  T wexpd = 0.;
   for (auto i = 0; i < Nw; ++i)
   {
     const auto d = x_v - mu[ic][i];
@@ -148,12 +147,25 @@ __global__ void cuda_categorical_sampler_kernel(
     static constexpr T sqrt_2pi = 2.5066282746310002;
     const auto w_exp = weight[ic][i] * exp(exponent - loc_max_exponent) / (sqrt_2pi * sigma[ic][i]);
     wexp += w_exp;
-    wexpd += w_exp * d / s2;
   }
-  f[ic][ix] = -(log(wexp) + loc_max_exponent);
-  f_prime[ic][ix] = wexpd / wexp;
-  max_exponent[ic][ix] = loc_max_exponent;
-  */
+  T acc = wexp;
+
+  // TODO: Generate sample
+  T u = uniform[ic][ix] * acc;
+  long idx = 0;
+  wexp = 0.;
+  for (auto i = 0; i < Nw; ++i)
+  {
+    const auto d = x_v - mu[ic][i];
+    const auto s2 = sigma[ic][i] * sigma[ic][i];
+    const auto exponent = -(d * d) / (2 * s2);
+    static constexpr T sqrt_2pi = 2.5066282746310002;
+    const auto w_exp = weight[ic][i] * exp(exponent - loc_max_exponent) / (sqrt_2pi * sigma[ic][i]);
+    wexp += w_exp;
+  }
+
+  // Write output
+  out[ic][ix] = idx;
 }
 
 template <typename T>
