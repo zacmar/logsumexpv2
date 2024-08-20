@@ -115,7 +115,44 @@ __global__ void cuda_categorical_sampler_kernel(
   torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> max_exponent,
   torch::PackedTensorAccessor32<long,2,torch::RestrictPtrTraits> out)
 {
-    // TODO: Implement
+  const int ix = blockIdx.x * blockDim.x + threadIdx.x;
+  const int ic = blockIdx.y * blockDim.y + threadIdx.y;
+
+  const int C = x.size(0);
+  const int N = x.size(1);
+
+  if(ic >= C || ix >= N)
+    return;
+
+  out[ic][ix] = ic + ix;
+  /*
+  const int Nw = weight.size(1);
+  const T x_v = x[ic][ix];
+  T loc_max_exponent = log(0.);
+  for (auto i = 0; i < Nw; ++i)
+  {
+    const auto d = x_v - mu[ic][i];
+    const auto s2 = sigma[ic][i] * sigma[ic][i];
+    const auto exponent = -(d * d) / (2 * s2);
+    loc_max_exponent = max(loc_max_exponent, exponent);
+  }
+
+  T wexp = 0.;
+  T wexpd = 0.;
+  for (auto i = 0; i < Nw; ++i)
+  {
+    const auto d = x_v - mu[ic][i];
+    const auto s2 = sigma[ic][i] * sigma[ic][i];
+    const auto exponent = -(d * d) / (2 * s2);
+    static constexpr T sqrt_2pi = 2.5066282746310002;
+    const auto w_exp = weight[ic][i] * exp(exponent - loc_max_exponent) / (sqrt_2pi * sigma[ic][i]);
+    wexp += w_exp;
+    wexpd += w_exp * d / s2;
+  }
+  f[ic][ix] = -(log(wexp) + loc_max_exponent);
+  f_prime[ic][ix] = wexpd / wexp;
+  max_exponent[ic][ix] = loc_max_exponent;
+  */
 }
 
 template <typename T>
