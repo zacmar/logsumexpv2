@@ -162,6 +162,12 @@ __global__ void cuda_categorical_sampler_kernel(
     static constexpr T sqrt_2pi = 2.5066282746310002;
     const auto w_exp = weight[ic][i] * exp(exponent - loc_max_exponent) / (sqrt_2pi * sigma[ic][i]);
     wexp += w_exp;
+
+    if (wexp > u)
+    {
+        idx = i;
+        break;
+    }
   }
 
   // Write output
