@@ -107,6 +107,18 @@ __global__ void cuda_logsumexp_pot_act_forward_kernel(
 }
 
 template <typename T>
+__global__ void cuda_categorical_sampler_kernel(
+  const torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> x,
+  const torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> weight,
+  const torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> mu,
+  const torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> sigma,
+  torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> max_exponent,
+  torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> out)
+{
+    // TODO: Implement
+}
+
+template <typename T>
 __global__ void cuda_logsumexp_pot_act_backward_kernel(
   const torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> x,
   const torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> weight,
@@ -246,8 +258,51 @@ torch::Tensor cuda_categorical_sampler(
     const torch::Tensor x, const torch::Tensor weight, const torch::Tensor mu,
     const torch::Tensor sigma)
 {
-  // TODO: Implement
-  return x;
+  TORCH_CHECK(x.dim() == 4, "Expected 4d tensor as 1st input");
+  TORCH_CHECK(weight.dim() == 2, "Expected 2d tensor as 2nd input");
+  TORCH_CHECK(x.size(1) == weight.size(0), "Input channels must match weight channels");
+
+  int B = x.size(0);
+  int C = x.size(1);
+  int H = x.size(2);
+  int W = x.size(3);
+
+#ifdef CUDA_TIMING
+  CudaTimer cut;
+  cut.start();
+#endif
+
+  // transform to channels first
+  auto xc = torch::permute(x, {1, 0, 2, 3}).contiguous().reshape({C, B*H*W});
+
+  // Generate uniform random numbers for the sampler
+  auto u = torch::rand_like(xc);
+
+  auto out = torch::empty_like(xc);
+  auto max_exponent = torch::empty({C, B*H*W}, xc.options());
+
+  const dim3 blockSize(1024, 1, 1);
+  const dim3 numBlocks((xc.size(1)+blockSize.x-1) / blockSize.x,
+                       (xc.size(0)+blockSize.y-1) / blockSize.y);
+
+  AT_DISPATCH_FLOATING_TYPES(x.scalar_type(), "logsumexp_cuda_categorical_sampler", ([&]{
+    cuda_categorical_sampler_kernel<scalar_t><<<numBlocks, blockSize>>>(
+      xc.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
+      weight.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
+      mu.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
+      sigma.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
+      max_exponent.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>(),
+      out.packed_accessor32<scalar_t,2,torch::RestrictPtrTraits>()
+      );
+  }));
+  cudaSafeCall(cudaGetLastError());
+
+#ifdef CUDA_TIMING
+  cudaDeviceSynchronize();
+  std::cout << "forward time " << cut.elapsed() << "ms" << std::endl;
+#endif
+
+  return out.reshape({C, B, H, W}).permute({1, 0, 2, 3}).contiguous();
 }
 
 std::vector<torch::Tensor> cuda_logsumexp_pot_act_backward(
