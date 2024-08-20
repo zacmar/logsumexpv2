@@ -242,6 +242,14 @@ std::vector<torch::Tensor> cuda_logsumexp_pot_act_forward(
   };
 }
 
+torch::Tensor cuda_categorical_sampler(
+    const torch::Tensor x, const torch::Tensor weight, const torch::Tensor mu,
+    const torch::Tensor sigma)
+{
+  // TODO: Implement
+  return x;
+}
+
 std::vector<torch::Tensor> cuda_logsumexp_pot_act_backward(
   const torch::Tensor x,
   const torch::Tensor weight,

@@ -1,1 +1,1 @@
-from .act import pot_act
+from .act import pot_act, categorical_sampler

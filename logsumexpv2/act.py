@@ -30,9 +30,13 @@ class LogSumExpPotAct(torch.autograd.Function):
 
 
 def pot_act(
-    x: torch.Tensor,
-    weights: torch.Tensor,
-    mus: torch.Tensor,
-    sigmas: torch.Tensor,
+        x: torch.Tensor,
+        weights: torch.Tensor,
+        mus: torch.Tensor,
+        sigmas: torch.Tensor,
 ) -> list[torch.Tensor]:
     return LogSumExpPotAct.apply(x, weights, mus, sigmas)
+
+
+def categorical_sampler(x, weights, mus, sigmas):
+    return act.categorical_sampler(x, weights, mus, sigmas)

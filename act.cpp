@@ -7,6 +7,10 @@ std::vector<torch::Tensor> cuda_logsumexp_pot_act_forward(
     const torch::Tensor x, const torch::Tensor weight, const torch::Tensor mu,
     const torch::Tensor sigma);
 
+torch::Tensor cuda_categorical_sampler(
+    const torch::Tensor x, const torch::Tensor weight, const torch::Tensor mu,
+    const torch::Tensor sigma);
+
 std::vector<torch::Tensor> cuda_logsumexp_pot_act_backward(
     const torch::Tensor x, const torch::Tensor weight,
     const torch::Tensor grad_out, const torch::Tensor grad_out_prime,
@@ -31,6 +35,17 @@ logsumexp_pot_act_forward(const torch::Tensor x, const torch::Tensor weight,
   return cuda_logsumexp_pot_act_forward(x, weight, mu, sigma);
 }
 
+torch::Tensor
+categorical_sampler(const torch::Tensor x, const torch::Tensor weight,
+                    const torch::Tensor mu, const torch::Tensor sigma) {
+  CHECK_INPUT(x);
+  CHECK_INPUT(weight);
+  CHECK_INPUT(sigma);
+  CHECK_INPUT(mu);
+
+  return cuda_categorical_sampler(x, weight, mu, sigma);
+}
+
 std::vector<torch::Tensor>
 logsumexp_pot_act_backward(const torch::Tensor x, const torch::Tensor weight,
                            const torch::Tensor f_grad,
@@ -52,6 +67,8 @@ logsumexp_pot_act_backward(const torch::Tensor x, const torch::Tensor weight,
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("lse_forward", &logsumexp_pot_act_forward,
         "logsumexp potential activation forward");
+  m.def("categorical_sampler", &categorical_sampler,
+        "categorical sampler");
   m.def("lse_backward", &logsumexp_pot_act_backward,
         "logsumexp potential activation backward");
 }

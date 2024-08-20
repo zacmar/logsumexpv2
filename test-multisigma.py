@@ -75,3 +75,5 @@ assert th.allclose(dmdxf_th, dmdxf_cu)
 
 assert th.allclose(dwf_th, dwf_cu)
 assert th.allclose(dwdxf_th, dwdxf_cu)
+
+print(lse.categorical_sampler(x, weights, mus, sigmas))
