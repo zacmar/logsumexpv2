@@ -361,6 +361,12 @@ torch::Tensor cuda_categorical_sampler(
   return out.reshape({C, B, H, W}).permute({1, 0, 2, 3}).contiguous();
 }
 
+torch::Tensor cuda_gig_sampler(
+    const torch::Tensor a, const torch::Tensor b, const torch::Tensor p)
+{
+	return a;
+}
+
 std::vector<torch::Tensor> cuda_logsumexp_pot_act_backward(
   const torch::Tensor x,
   const torch::Tensor weight,

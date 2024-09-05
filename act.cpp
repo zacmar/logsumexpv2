@@ -11,6 +11,9 @@ torch::Tensor cuda_categorical_sampler(
     const torch::Tensor x, const torch::Tensor weight, const torch::Tensor mu,
     const torch::Tensor sigma);
 
+torch::Tensor cuda_gig_sampler(
+    const torch::Tensor a, const torch::Tensor b, const torch::Tensor p);
+
 std::vector<torch::Tensor> cuda_logsumexp_pot_act_backward(
     const torch::Tensor x, const torch::Tensor weight,
     const torch::Tensor grad_out, const torch::Tensor grad_out_prime,
@@ -46,6 +49,16 @@ categorical_sampler(const torch::Tensor x, const torch::Tensor weight,
   return cuda_categorical_sampler(x, weight, mu, sigma);
 }
 
+// TODO: Add positivity checks on a and b
+torch::Tensor
+gig_sampler(const torch::Tensor a, const torch::Tensor b, const torch::Tensor p) {
+  CHECK_INPUT(a);
+  CHECK_INPUT(b);
+  CHECK_INPUT(p);
+
+  return cuda_gig_sampler(a, b, p);
+}
+
 std::vector<torch::Tensor>
 logsumexp_pot_act_backward(const torch::Tensor x, const torch::Tensor weight,
                            const torch::Tensor f_grad,
@@ -69,6 +82,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
         "logsumexp potential activation forward");
   m.def("categorical_sampler", &categorical_sampler,
         "categorical sampler");
+  m.def("gig_sampler", &gig_sampler,
+        "GIG sampler");
   m.def("lse_backward", &logsumexp_pot_act_backward,
         "logsumexp potential activation backward");
 }
