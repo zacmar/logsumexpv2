@@ -143,9 +143,16 @@ def main():
     a, b, p = 0.8264462809917354, 1., .5
 
     # Generate samples
-    dtype = torch.float64
+    dtype = torch.float32
     num_samples = 1_000_000
-    samples = torch.tensor([gigrnd(a, b, p) for _ in range(num_samples)])
+
+    a_ten = a + th.ones((32, 48, 36, 36), dtype=dtype, device=device)
+    b_ten = b * th.ones((32, 48, 36, 36), dtype=dtype, device=device)
+    p_ten = p * th.ones_like(a_ten)
+
+    print('Sampling...')
+    samples = lse.gig_sampler(a_ten, b_ten, p_ten).reshape(-1).cpu()
+    print('Done!')
 
     # Sort the samples
     samples, _ = torch.sort(samples)
@@ -197,17 +204,13 @@ if __name__ == '__main__':
     dtype = th.float32
     device = 'cuda'
 
-    a = 20 + th.randn((32, 48, 16, 16), dtype=dtype, device=device)
-    b = 20 + th.randn((32, 48, 16, 16), dtype=dtype, device=device)
-    p = 0.5 * th.ones_like(a)
 
-    res = lse.gig_sampler(a, b, p).reshape(-1).cpu()
-    plt.figure()
-    plt.hist(res, bins=100, density=True)
-    plt.show()
+    # plt.figure()
+    # plt.hist(res, bins=100, density=True)
+    # plt.show()
 
-    print(res, torch.min(res).item(), torch.max(res).item())
-    plt.plot()
+    # print(res, torch.min(res).item(), torch.max(res).item())
+    # plt.plot()
 
     # Check the sampler implementation
-    # main()
+    main()
