@@ -200,9 +200,9 @@ inline __device__ T g(T x, T sd, T td, T f1, T f2)
 
 template <typename T>
 __global__ void cuda_gig_sampler_kernel(
-  const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> a,
-  const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> b,
-  const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> p,
+  const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> a_in,
+  const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> b_in,
+  const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> p_in,
   torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> out,
   curandState *states)
 {
@@ -210,27 +210,115 @@ __global__ void cuda_gig_sampler_kernel(
     const int idx = blockIdx.x * blockDim.x + threadIdx.x;
 
     // Execution guard
-    const int numel = a.size(0);
+    const int numel = a_in.size(0);
 
     if (idx >= numel)
         return;
+
+    // Extract input arguments for current thread
+    T a = a_in[idx];
+    T b = b_in[idx];
+    T p = p_in[idx];
 
     // Initialize the random number generator
     curandState *state = states + idx;
     curand_init(1234, idx, 0, state);
 
-    // Dummy writing of uniform random numbers
-    const int iters = threadIdx.x / 100 + 1;
-    float rand = 0.;
-    for (int i = 0; i < iters; i++)
+    // GIG sampling logic
+    // Construct lambda and omega
+    T lam = p;
+    T omega = sqrt(a * b);
+
+    // Swap or not
+    bool swap = false;
+    if (lam < 0)
     {
-        rand = curand_uniform(state);
+        lam *= -1;
+        swap = true;
     }
-    out[idx] = rand;
 
-    // TODO: Add proper logic
+    // Compute alpha
+    T alpha = sqrt(omega * omega + lam * lam) - lam;
 
-    // out[idx] = a[idx];
+    // Find t
+    T x = -psi(T(1), alpha, lam);
+    T t = 0;
+
+    if ((x >= 0.5) && (x <= 2.))
+        t = 1;
+    else if (x > 2.)
+        if ((alpha == 0) && (lam == 0))
+            t = 1;
+        else
+            t = sqrt(2. / (alpha + lam));
+    else
+        if ((alpha == 0) && (lam == 0))
+            t = 1;
+        else
+            t = log(4. / (alpha + 2. * lam));
+
+    // Find s
+    x = -psi(T(-1), alpha, lam);
+    T s = 0;
+
+    if ((x >= 0.5) && (x <= 2.))
+        s = 1;
+    else if (x > 2.)
+        if ((alpha == 0) && (lam == 0))
+            s = 1;
+        else
+            s = sqrt(4. / (alpha * cosh(T(1)) + lam));
+    else
+        if ((alpha == 0) && (lam == 0))
+            s = 1;
+        else if (alpha == 0)
+            s = 1. / lam;
+        else if (lam == 0)
+            s = log(1. + 1. / alpha + sqrt(1. / (alpha * alpha) + 2. / alpha));
+        else
+            s = min(1. / lam, log(1. + 1. / alpha + sqrt(1. / (alpha * alpha) + 2. / alpha)));
+
+    // Find auxiliary parameters
+    T eta = -psi(t, alpha, lam);
+    T zeta = -dpsi(t, alpha, lam);
+    T theta = -psi(-s, alpha, lam);
+    T xi = dpsi(-s, alpha, lam);
+
+    p = 1. / xi;
+    T r = 1. / zeta;
+
+    T td = t - r * eta;
+    T sd = s - p * theta;
+    T q = td + sd;
+
+    // Random variate generation
+    T rnd = 0.;
+    while(true)
+    {
+        T U = curand_uniform(state);
+        T V = curand_uniform(state);
+        T W = curand_uniform(state);
+
+        if (U < (q / (p + q + r)))
+            rnd = -sd + q * V;
+        else if (U < ((q + r) / (p + q + r)))
+            rnd = td - r * log(V);
+        else
+            rnd = -sd + p * log(V);
+
+        T f1 = exp(-eta - zeta * (rnd - t));
+        T f2 = exp(-theta + xi * (rnd + s));
+
+        if (W * g(rnd, sd, td, f1, f2) <= exp(psi(rnd, alpha, lam))) break;
+    }
+
+    // Transform back to the three-parameter version of the gig distribution
+    rnd = exp(rnd) * (lam / omega + sqrt(1 + (lam * lam) / (omega * omega)));
+    if (swap) rnd = 1. / rnd;
+    rnd /= sqrt(a / b);
+
+    // Write output
+    out[idx] = rnd;
 }
 
 template <typename T>
