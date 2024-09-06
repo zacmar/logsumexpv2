@@ -175,6 +175,29 @@ __global__ void cuda_categorical_sampler_kernel(
   out[ic][ix] = idx;
 }
 
+// Device functions for the gig kernel
+template <typename T>
+inline __device__ T psi(T x, T alpha, T lam)
+{
+    return -alpha * (cosh(x) - 1.) - lam * (exp(x) - x - 1.);
+}
+
+template <typename T>
+inline __device__ T dpsi(T x, T alpha, T lam)
+{
+    return -alpha * sinh(x) - lam * (exp(x) - 1.);
+}
+
+template <typename T>
+inline __device__ T g(T x, T sd, T td, T f1, T f2)
+{
+    if ((x >= -sd) && (x <= td)) return 1.;
+    if (x > td) return f1;
+    return f2;
+}
+
+
+
 template <typename T>
 __global__ void cuda_gig_sampler_kernel(
   const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> a,
