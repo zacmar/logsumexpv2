@@ -375,15 +375,23 @@ torch::Tensor cuda_gig_sampler(
   cut.start();
 #endif
 
-    // flatten the input
+    // Flatten the input
+    auto a_1d = a.contiguous().reshape(-1);
+    auto b_1d = b.contiguous().reshape(-1);
+    auto p_1d = p.contiguous().reshape(-1);
 
-    // launch kernel
-    const dim3 blockSize(1024, 1, 1);
-    const dim3 numBlocks(1);
+    // Construct output buffer
+    auto out = torch::zeros_like(a_1d);
 
-    // Call the kernel
-    AT_DISPATCH_FLOATING_TYPES(a.scalar_type(), "logsumexp_cuda_categorical_sampler", ([&]{
-        cuda_gig_sampler_kernel<scalar_t><<<numBlocks, blockSize>>>();
+    // Compute the number of threads and number of blocks
+    const int numel = a_1d.numel();
+    const int block_size = 1024;
+    const int div = numel / block_size;
+    const int num_blocks = numel % block_size == 0 ? div : div + 1;
+
+    // Launch the kernel
+    AT_DISPATCH_FLOATING_TYPES(a_1d.scalar_type(), "logsumexp_cuda_gig_sampler", ([&]{
+        cuda_gig_sampler_kernel<scalar_t><<<num_blocks, block_size>>>();
     }));
     cudaSafeCall(cudaGetLastError());
 
@@ -392,8 +400,8 @@ torch::Tensor cuda_gig_sampler(
   std::cout << "forward time " << cut.elapsed() << "ms" << std::endl;
 #endif
 
-    // Reshape and return the result
-	return a;
+    // Reshape and return the output
+	return out.reshape(a.sizes()).contiguous();
 }
 
 std::vector<torch::Tensor> cuda_logsumexp_pot_act_backward(

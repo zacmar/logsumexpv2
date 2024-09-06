@@ -197,12 +197,16 @@ if __name__ == '__main__':
     dtype = th.float32
     device = 'cuda'
 
-    a = 20 + th.randn((32, 48, 16, 16), dtype=dtype, device=device)
-    b = 20 + th.randn((32, 48, 16, 16), dtype=dtype, device=device)
+    # a = 20 + th.randn((32, 48, 16, 16), dtype=dtype, device=device)
+    # b = 20 + th.randn((32, 48, 16, 16), dtype=dtype, device=device)
+    # p = 0.5 * th.ones_like(a)
+    a = 20 + th.randn((2049), dtype=dtype, device=device)
+    b = 20 + th.randn((2049), dtype=dtype, device=device)
     p = 0.5 * th.ones_like(a)
 
     res = lse.gig_sampler(a, b, p)
-    print(torch.allclose(a, res))
+    print(res, torch.min(res).item(), torch.max(res).item())
+    # print(torch.allclose(a, res))
 
     # Check the sampler implementation
     # main()
