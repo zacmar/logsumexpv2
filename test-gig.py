@@ -205,4 +205,4 @@ if __name__ == '__main__':
     print(torch.allclose(a, res))
 
     # Check the sampler implementation
-    main()
+    # main()

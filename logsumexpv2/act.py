@@ -42,4 +42,12 @@ def categorical_sampler(x, weights, mus, sigmas):
     return act.categorical_sampler(x, weights, mus, sigmas)
 
 def gig_sampler(a, b, p):
+    # Basic sanity checks
+    assert torch.all(a > 0).item()
+    assert torch.all(b > 0).item()
+    assert torch.all(p > 0).item()
+
+    assert a.shape == b.shape == p.shape
+    assert a.dtype == b.dtype == p.dtype
+
     return act.gig_sampler(a, b, p)

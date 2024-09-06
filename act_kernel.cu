@@ -175,6 +175,12 @@ __global__ void cuda_categorical_sampler_kernel(
 }
 
 template <typename T>
+__global__ void cuda_gig_sampler_kernel()
+{
+    // TODO: Implement
+}
+
+template <typename T>
 __global__ void cuda_logsumexp_pot_act_backward_kernel(
   const torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> x,
   const torch::PackedTensorAccessor32<T,2,torch::RestrictPtrTraits> weight,
@@ -364,6 +370,29 @@ torch::Tensor cuda_categorical_sampler(
 torch::Tensor cuda_gig_sampler(
     const torch::Tensor a, const torch::Tensor b, const torch::Tensor p)
 {
+#ifdef CUDA_TIMING
+  CudaTimer cut;
+  cut.start();
+#endif
+
+    // flatten the input
+
+    // launch kernel
+    const dim3 blockSize(1024, 1, 1);
+    const dim3 numBlocks(1);
+
+    // Call the kernel
+    AT_DISPATCH_FLOATING_TYPES(a.scalar_type(), "logsumexp_cuda_categorical_sampler", ([&]{
+        cuda_gig_sampler_kernel<scalar_t><<<numBlocks, blockSize>>>();
+    }));
+    cudaSafeCall(cudaGetLastError());
+
+#ifdef CUDA_TIMING
+  cudaDeviceSynchronize();
+  std::cout << "forward time " << cut.elapsed() << "ms" << std::endl;
+#endif
+
+    // Reshape and return the result
 	return a;
 }
 
