@@ -40,3 +40,6 @@ def pot_act(
 
 def categorical_sampler(x, weights, mus, sigmas):
     return act.categorical_sampler(x, weights, mus, sigmas)
+
+def gig_sampler(a, b, p):
+    return act.gig_sampler(a, b, p)
