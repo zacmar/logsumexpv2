@@ -1,6 +1,7 @@
 #include <torch/extension.h>
 #include <cuda.h>
 #include <cuda_runtime.h>
+#include <curand_kernel.h>
 #include <vector>
 
 // for debugging
@@ -179,8 +180,8 @@ __global__ void cuda_gig_sampler_kernel(
   const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> a,
   const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> b,
   const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> p,
-  torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> out
-  )
+  torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> out,
+  curandState *states)
 {
     // Compute the thread index
     const int idx = blockIdx.x * blockDim.x + threadIdx.x;
@@ -191,9 +192,22 @@ __global__ void cuda_gig_sampler_kernel(
     if (idx >= numel)
         return;
 
-    // TODO: Add sampling logic
+    // Initialize the random number generator
+    curandState *state = states + idx;
+    curand_init(1234, idx, 0, state);
 
-    out[idx] = a[idx];
+    // Dummy writing of uniform random numbers
+    const int iters = threadIdx.x / 100 + 1;
+    float rand = 0.;
+    for (int i = 0; i < iters; i++)
+    {
+        rand = curand_uniform(state);
+    }
+    out[idx] = rand;
+
+    // TODO: Add proper logic
+
+    // out[idx] = a[idx];
 }
 
 template <typename T>
@@ -405,15 +419,23 @@ torch::Tensor cuda_gig_sampler(
     const int div = numel / block_size;
     const int num_blocks = numel % block_size == 0 ? div : div + 1;
 
+    // Construct the random states for the random number generators
+    curandState *states = NULL;
+    cudaMalloc((void **)&states, sizeof(curandState) * num_blocks * block_size);
+
     // Launch the kernel
     AT_DISPATCH_FLOATING_TYPES(a_1d.scalar_type(), "logsumexp_cuda_gig_sampler", ([&]{
         cuda_gig_sampler_kernel<scalar_t><<<num_blocks, block_size>>>(
         a_1d.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
         b_1d.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
         p_1d.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
-        out.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>());
+        out.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
+        states);
     }));
     cudaSafeCall(cudaGetLastError());
+
+    // Free the allocated memory for the states
+    cudaFree(states);
 
 #ifdef CUDA_TIMING
   cudaDeviceSynchronize();
