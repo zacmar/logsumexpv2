@@ -175,9 +175,25 @@ __global__ void cuda_categorical_sampler_kernel(
 }
 
 template <typename T>
-__global__ void cuda_gig_sampler_kernel()
+__global__ void cuda_gig_sampler_kernel(
+  const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> a,
+  const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> b,
+  const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> p,
+  torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> out
+  )
 {
-    // TODO: Implement
+    // Compute the thread index
+    const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+
+    // Execution guard
+    const int numel = a.size(0);
+
+    if (idx >= numel)
+        return;
+
+    // TODO: Add sampling logic
+
+    out[idx] = a[idx];
 }
 
 template <typename T>
@@ -391,7 +407,11 @@ torch::Tensor cuda_gig_sampler(
 
     // Launch the kernel
     AT_DISPATCH_FLOATING_TYPES(a_1d.scalar_type(), "logsumexp_cuda_gig_sampler", ([&]{
-        cuda_gig_sampler_kernel<scalar_t><<<num_blocks, block_size>>>();
+        cuda_gig_sampler_kernel<scalar_t><<<num_blocks, block_size>>>(
+        a_1d.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
+        b_1d.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
+        p_1d.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
+        out.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>());
     }));
     cudaSafeCall(cudaGetLastError());
 

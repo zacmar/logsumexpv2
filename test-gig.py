@@ -206,7 +206,7 @@ if __name__ == '__main__':
 
     res = lse.gig_sampler(a, b, p)
     print(res, torch.min(res).item(), torch.max(res).item())
-    # print(torch.allclose(a, res))
+    print(torch.allclose(a, res))
 
     # Check the sampler implementation
     # main()
