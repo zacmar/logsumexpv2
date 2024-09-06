@@ -144,7 +144,6 @@ def main():
 
     # Generate samples
     dtype = torch.float32
-    num_samples = 1_000_000
 
     a_ten = a + th.ones((32, 48, 36, 36), dtype=dtype, device=device)
     b_ten = b * th.ones((32, 48, 36, 36), dtype=dtype, device=device)
@@ -152,6 +151,8 @@ def main():
 
     print('Sampling...')
     samples = lse.gig_sampler(a_ten, b_ten, p_ten).reshape(-1).cpu()
+    num_samples = a_ten.numel()
+    # samples = torch.tensor([gigrnd(a, b, p) for _ in range(num_samples)])
     print('Done!')
 
     # Sort the samples
