@@ -196,15 +196,17 @@ inline __device__ T g(T x, T sd, T td, T f1, T f2)
     return f2;
 }
 
-
-
 template <typename T>
 __global__ void cuda_gig_sampler_kernel(
   const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> a_in,
   const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> b_in,
   const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> p_in,
   torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> out,
-  curandState *states)
+  curandState *states,
+  const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> u,
+  const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> v,
+  const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> w
+  )
 {
     // Compute the thread index
     const int idx = blockIdx.x * blockDim.x + threadIdx.x;
@@ -222,7 +224,7 @@ __global__ void cuda_gig_sampler_kernel(
 
     // Initialize the random number generator
     curandState *state = states + idx;
-    curand_init(1234, idx, 0, state);
+    curand_init(idx, idx, 0, state);
 
     // GIG sampling logic
     // Construct lambda and omega
@@ -245,30 +247,41 @@ __global__ void cuda_gig_sampler_kernel(
     T t = 0;
 
     if ((x >= 0.5) && (x <= 2.))
+    {
         t = 1;
+    }
     else if (x > 2.)
+    {
         if ((alpha == 0) && (lam == 0))
             t = 1;
         else
             t = sqrt(2. / (alpha + lam));
+    }
     else
+    {
         if ((alpha == 0) && (lam == 0))
             t = 1;
         else
             t = log(4. / (alpha + 2. * lam));
+    }
 
     // Find s
     x = -psi(T(-1), alpha, lam);
     T s = 0;
 
     if ((x >= 0.5) && (x <= 2.))
+    {
         s = 1;
+    }
     else if (x > 2.)
+    {
         if ((alpha == 0) && (lam == 0))
             s = 1;
         else
             s = sqrt(4. / (alpha * cosh(T(1)) + lam));
+    }
     else
+    {
         if ((alpha == 0) && (lam == 0))
             s = 1;
         else if (alpha == 0)
@@ -277,6 +290,7 @@ __global__ void cuda_gig_sampler_kernel(
             s = log(1. + 1. / alpha + sqrt(1. / (alpha * alpha) + 2. / alpha));
         else
             s = min(1. / lam, log(1. + 1. / alpha + sqrt(1. / (alpha * alpha) + 2. / alpha)));
+    }
 
     // Find auxiliary parameters
     T eta = -psi(t, alpha, lam);
@@ -293,11 +307,13 @@ __global__ void cuda_gig_sampler_kernel(
 
     // Random variate generation
     T rnd = 0.;
+    int iii = 0;
     while(true)
     {
-        T U = curand_uniform(state);
-        T V = curand_uniform(state);
-        T W = curand_uniform(state);
+        T U = u[128 * idx + iii]; // curand_uniform(state);
+        T V = v[128 * idx + iii]; // curand_uniform(state);
+        T W = w[128 * idx + iii]; // curand_uniform(state);
+        iii++;
 
         if (U < (q / (p + q + r)))
             rnd = -sd + q * V;
@@ -535,13 +551,19 @@ torch::Tensor cuda_gig_sampler(
     cudaMalloc((void **)&states, sizeof(curandState) * num_blocks * block_size);
 
     // Launch the kernel
+    auto u = torch::rand({128 * numel}, a_1d.options());
+    auto v = torch::rand({128 * numel}, a_1d.options());
+    auto w = torch::rand({128 * numel}, a_1d.options());
     AT_DISPATCH_FLOATING_TYPES(a_1d.scalar_type(), "logsumexp_cuda_gig_sampler", ([&]{
         cuda_gig_sampler_kernel<scalar_t><<<num_blocks, block_size>>>(
         a_1d.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
         b_1d.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
         p_1d.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
         out.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
-        states);
+        states,
+        u.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
+        v.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
+        w.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>());
     }));
     cudaSafeCall(cudaGetLastError());
 

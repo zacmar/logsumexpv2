@@ -1,4 +1,6 @@
 import torch
+from networkx.algorithms.isomorphism.matchhelpers import allclose
+from tqdm import tqdm
 
 import logsumexpv2 as lse
 import torch as th
@@ -150,9 +152,17 @@ def main():
     p_ten = p * th.ones_like(a_ten)
 
     print('Sampling...')
+    # samples1 = lse.gig_sampler(a_ten, b_ten, p_ten).reshape(-1).cpu()
+    # samples2 = lse.gig_sampler(a_ten, b_ten, p_ten).reshape(-1).cpu()
+    # print(torch.allclose(samples1, samples2))
+
     samples = lse.gig_sampler(a_ten, b_ten, p_ten).reshape(-1).cpu()
     num_samples = a_ten.numel()
     # samples = torch.tensor([gigrnd(a, b, p) for _ in range(num_samples)])
+    # samples = []
+    # for _ in tqdm(range(num_samples)):
+    #     samples.append(lse.gig_sampler(a_ten[0, 0, 0, 0], b_ten[0, 0, 0, 0], p_ten[0, 0, 0, 0]).cpu().item())
+    # samples = torch.tensor(samples)
     print('Done!')
 
     # Sort the samples
@@ -204,7 +214,6 @@ if __name__ == '__main__':
     # CUDA entry point
     dtype = th.float32
     device = 'cuda'
-
 
     # plt.figure()
     # plt.hist(res, bins=100, density=True)
