@@ -147,7 +147,7 @@ def main():
     # Generate samples
     dtype = torch.float32
 
-    a_ten = a + th.ones((32, 48, 36, 36), dtype=dtype, device=device)
+    a_ten = a * th.ones((32, 48, 36, 36), dtype=dtype, device=device)
     b_ten = b * th.ones((32, 48, 36, 36), dtype=dtype, device=device)
     p_ten = p * th.ones_like(a_ten)
 
@@ -158,11 +158,8 @@ def main():
 
     samples = lse.gig_sampler(a_ten, b_ten, p_ten).reshape(-1).cpu()
     num_samples = a_ten.numel()
+    # The folowing line does sampling on CPU if required:
     # samples = torch.tensor([gigrnd(a, b, p) for _ in range(num_samples)])
-    # samples = []
-    # for _ in tqdm(range(num_samples)):
-    #     samples.append(lse.gig_sampler(a_ten[0, 0, 0, 0], b_ten[0, 0, 0, 0], p_ten[0, 0, 0, 0]).cpu().item())
-    # samples = torch.tensor(samples)
     print('Done!')
 
     # Sort the samples
@@ -214,13 +211,6 @@ if __name__ == '__main__':
     # CUDA entry point
     dtype = th.float32
     device = 'cuda'
-
-    # plt.figure()
-    # plt.hist(res, bins=100, density=True)
-    # plt.show()
-
-    # print(res, torch.min(res).item(), torch.max(res).item())
-    # plt.plot()
 
     # Check the sampler implementation
     main()
