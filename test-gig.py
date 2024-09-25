@@ -5,6 +5,7 @@ from tqdm import tqdm
 import logsumexpv2 as lse
 import torch as th
 import matplotlib.pyplot as plt
+import time
 
 # Random generator taken from: https://github.com/getian107/PRScsx/blob/master/gigrnd.py
 """
@@ -140,7 +141,7 @@ def fpdf_gig(a, b, p, z):
     return z ** (p - 1) * torch.exp(-0.5 * (a * z + b / z))
 
 
-def main():
+def gig_test_main():
     # Define the parameters of the distribution
     a, b, p = 0.8264462809917354, 1., .5
 
@@ -152,13 +153,16 @@ def main():
     p_ten = p * th.ones_like(a_ten)
 
     print('Sampling...')
-    # samples1 = lse.gig_sampler(a_ten, b_ten, p_ten).reshape(-1).cpu()
-    # samples2 = lse.gig_sampler(a_ten, b_ten, p_ten).reshape(-1).cpu()
-    # print(torch.allclose(samples1, samples2))
+    samples1, _ = lse.gig_sampler(a_ten, b_ten, p_ten)
+    samples1 = samples1.reshape(-1).cpu()
+    samples2, _ = lse.gig_sampler(a_ten, b_ten, p_ten)
+    samples2 = samples2.reshape(-1).cpu()
+    print('Fixed random seed:', torch.allclose(samples1, samples2))
 
-    samples = lse.gig_sampler(a_ten, b_ten, p_ten).reshape(-1).cpu()
+    samples, _ = lse.gig_sampler(a_ten, b_ten, p_ten)
+    samples = samples.reshape(-1).cpu()
     num_samples = a_ten.numel()
-    # The folowing line does sampling on CPU if required:
+    # The following line does sampling on CPU if required:
     # samples = torch.tensor([gigrnd(a, b, p) for _ in range(num_samples)])
     print('Done!')
 
@@ -207,10 +211,47 @@ def main():
     plt.show()
 
 
+def gig_benchmark_main():
+    print()
+    print(80 * '*')
+    print('Benchmarking the GIG sampler for 32 x 48 x 36 x 36 tensors')
+    print(80 * '*')
+
+    # Benchmark Laplace distributions with parameter b from 10^(-3) to 10^3
+    for b_lap in torch.logspace(-3, 3, 7):
+        # Linspace responses in the range [-1., 1.]
+        shape = (32, 48, 36, 36)
+        numel = 32 * 48 * 36 * 36
+        u = torch.linspace(-1., 1., numel, dtype=torch.float32, device='cuda').reshape(shape)
+
+        # Construct the parameters of the gig distribution
+        a = 1. / (b_lap ** 2) * torch.ones_like(u)
+        b = (u ** 2)
+        b = torch.maximum(b, 1e-6 * torch.ones_like(u))
+        p = 0.5 * torch.ones_like(b)
+
+        t_start = time.time()
+        samples, iters = lse.gig_sampler(a, b, p)
+        samples = samples.reshape(-1).cpu()
+        t_stop = time.time()
+
+        print()
+        print(f'Laplace b:                      {b_lap:.3f}')
+        print(f'Total time:                     {t_stop - t_start:.6f}')
+        print(f'Iterations (min, mean, max):    ({torch.min(iters).item()}, {torch.mean(iters.to(torch.float32)).item():2.3f}, {torch.max(iters).item()})')
+        print(f'Sample values (min, mean, max): ({torch.min(samples).item()}, {torch.mean(samples).item()}, {torch.max(samples).item()})')
+    print()
+    print('Done!')
+    print(80 * '*')
+
+
 if __name__ == '__main__':
     # CUDA entry point
     dtype = th.float32
     device = 'cuda'
 
     # Check the sampler implementation
-    main()
+    # gig_test_main()
+
+    # Benchmark the sampler implementation
+    gig_benchmark_main()

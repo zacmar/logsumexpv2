@@ -151,7 +151,7 @@ __global__ void cuda_categorical_sampler_kernel(
   }
   T acc = wexp;
 
-  // TODO: Generate sample
+  // Generate sample
   T u = uniform[ic][ix] * acc;
   long idx = 0;
   wexp = 0.;
@@ -196,15 +196,15 @@ inline __device__ T g(T x, T sd, T td, T f1, T f2)
     return f2;
 }
 
-
-
 template <typename T>
 __global__ void cuda_gig_sampler_kernel(
   const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> a_in,
   const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> b_in,
   const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> p_in,
   torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> out,
-  curandState *states)
+  torch::PackedTensorAccessor32<long,1,torch::RestrictPtrTraits> iters_out,
+  curandState *states
+  )
 {
     // Compute the thread index
     const int idx = blockIdx.x * blockDim.x + threadIdx.x;
@@ -295,6 +295,7 @@ __global__ void cuda_gig_sampler_kernel(
 
     // Random variate generation
     T rnd = 0.;
+    long iters = 0;
     while(true)
     {
         T U = curand_uniform(state);
@@ -308,6 +309,7 @@ __global__ void cuda_gig_sampler_kernel(
         T f1 = exp(-eta - zeta * (rnd - t));
         T f2 = exp(-theta + xi * (rnd + s));
 
+        iters++;
         if (W * g(rnd, sd, td, f1, f2) <= exp(psi(rnd, alpha, lam))) break;
     }
 
@@ -317,6 +319,7 @@ __global__ void cuda_gig_sampler_kernel(
     rnd /= sqrt(a / b);
 
     // Write output
+    iters_out[idx] = iters;
     out[idx] = rnd;
 }
 
@@ -507,7 +510,7 @@ torch::Tensor cuda_categorical_sampler(
   return out.reshape({C, B, H, W}).permute({1, 0, 2, 3}).contiguous();
 }
 
-torch::Tensor cuda_gig_sampler(
+std::vector<torch::Tensor> cuda_gig_sampler(
     const torch::Tensor a, const torch::Tensor b, const torch::Tensor p)
 {
 #ifdef CUDA_TIMING
@@ -520,14 +523,16 @@ torch::Tensor cuda_gig_sampler(
     auto b_1d = b.contiguous().reshape(-1);
     auto p_1d = p.contiguous().reshape(-1);
 
-    // Construct output buffer
-    auto out = torch::zeros_like(a_1d);
-
     // Compute the number of threads and number of blocks
     const int numel = a_1d.numel();
     const int block_size = 1024;
     const int div = numel / block_size;
     const int num_blocks = numel % block_size == 0 ? div : div + 1;
+
+    // Construct output buffers
+    auto out = torch::zeros_like(a_1d);
+    auto options = torch::TensorOptions().dtype(torch::kInt64).device(a.device());
+    auto iters_out = torch::zeros({numel}, options);
 
     // Construct the random states for the random number generators
     curandState *states = NULL;
@@ -540,6 +545,7 @@ torch::Tensor cuda_gig_sampler(
         b_1d.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
         p_1d.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
         out.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
+        iters_out.packed_accessor32<long,1,torch::RestrictPtrTraits>(),
         states);
     }));
     cudaSafeCall(cudaGetLastError());
@@ -552,8 +558,10 @@ torch::Tensor cuda_gig_sampler(
   std::cout << "forward time " << cut.elapsed() << "ms" << std::endl;
 #endif
 
-    // Reshape and return the output
-	return out.reshape(a.sizes()).contiguous();
+  return {
+    out.reshape(a.sizes()).contiguous(),
+    iters_out.reshape(a.sizes()).contiguous()
+  };
 }
 
 std::vector<torch::Tensor> cuda_logsumexp_pot_act_backward(
