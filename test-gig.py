@@ -135,79 +135,102 @@ def gigrnd(a, b, p):
 def fpdf_gig(a, b, p, z):
     # Basic sanity checks
     assert a > 0.
-    # assert b > 0.
+    assert b > 0.
     assert torch.all(z > 0.)
 
     return z ** (p - 1) * torch.exp(-0.5 * (a * z + b / z))
 
 
 def gig_test_main():
-    # Define the parameters of the distribution
-    a, b, p = 0.8264462809917354, 1., .5
+    print()
+    print(80 * '*')
+    print('Correctness check for the GIG sampler for 32 x 24 x 16 x 16 tensors')
+    print(80 * '*')
 
-    # Generate samples
-    dtype = torch.float32
+    # Laplace distributions with parameter b from 10^(-3) to 10^3
+    rows, cols = 7, 7
+    fig1 = plt.figure(figsize=(2 * cols, 2 * rows))
+    fig2 = plt.figure(figsize=(2 * cols, 2 * rows))
+    for row, b_lap in enumerate(tqdm(torch.logspace(-3, 3, rows))):
+        # Response variables from 1e-6, 1e6
+        for col, u_val in enumerate(torch.logspace(-3, 3, cols)):
+            # Construct tensor with the same response variable
+            shape = (32, 24, 16, 16)
 
-    a_ten = a * th.ones((32, 48, 36, 36), dtype=dtype, device=device)
-    b_ten = b * th.ones((32, 48, 36, 36), dtype=dtype, device=device)
-    p_ten = p * th.ones_like(a_ten)
+            # Construct the parameters of the gig distribution
+            a_gig = 1. / (b_lap ** 2)
+            b_gig = (u_val ** 2)
+            p_gig = torch.tensor([0.5])
 
-    print('Sampling...')
-    samples1, _ = lse.gig_sampler(a_ten, b_ten, p_ten)
-    samples1 = samples1.reshape(-1).cpu()
-    samples2, _ = lse.gig_sampler(a_ten, b_ten, p_ten)
-    samples2 = samples2.reshape(-1).cpu()
-    print('Fixed random seed:', torch.allclose(samples1, samples2))
+            u = u_val * torch.ones(shape, dtype=torch.float32, device='cuda')
+            a = a_gig.to('cuda') * torch.ones_like(u)
+            b = (u ** 2)
+            b = torch.maximum(b, 1e-6 * torch.ones_like(u))
+            p = p_gig.to('cuda') * torch.ones_like(b)
 
-    samples, _ = lse.gig_sampler(a_ten, b_ten, p_ten)
-    samples = samples.reshape(-1).cpu()
-    num_samples = a_ten.numel()
-    # The following line does sampling on CPU if required:
-    # samples = torch.tensor([gigrnd(a, b, p) for _ in range(num_samples)])
+            # Draw the samples
+            samples, _ = lse.gig_sampler(a, b, p)
+            samples = samples.view(-1)
+
+            # Sort the samples
+            samples, _ = torch.sort(samples)
+            samples = samples.cpu()
+
+            # Compute histogram
+            counts, bins = torch.histogram(samples, bins=1_000)
+
+            # Compute value ranges
+            min_val, max_val = samples[0].item(), samples[-1].item()
+
+            # Construct computation grid
+            xmin, xmax, n = min(1e-15, min_val / 3), 1.05 * max_val, 10_000
+            x = torch.linspace(xmin, xmax, n, dtype=torch.float64)
+            dx = torch.diff(x)[0]
+
+            # Compute ground-truth
+            f_gt = fpdf_gig(a_gig, b_gig, p_gig, x)
+            f_gt /= torch.sum(f_gt * dx)
+
+            # Histogram / PDF
+            plt.figure(fig1.number)
+            plt.subplot(rows, cols, row * cols + col + 1)
+            plt.plot(x, f_gt, label='Ground-truth')
+            plt.hist(bins[:-1], bins, weights=counts, density=True, label='Sample histogram')
+            plt.xticks([])
+            plt.yticks([])
+            plt.xlim([xmin, xmax])
+            plt.ylim(bottom=0.)
+            if col == 0:
+                plt.ylabel(f'lambda = {1. / b_lap:.0E}')
+            if row == 0:
+                plt.title(f'u = {u_val:.0E}')
+            # plt.suptitle('PDF + Histogram')
+            # plt.legend()
+            plt.tight_layout()
+
+            # CDF
+            # Compute the two CDFs
+            cdf = torch.cumsum(f_gt, dim=0) / torch.sum(f_gt)
+            emp_cdf = torch.cumsum(torch.ones_like(samples), dim=0) / u.numel()
+
+            plt.figure(fig2.number)
+            plt.subplot(rows, cols, row * cols + col + 1)
+            plt.plot(x, cdf, label='Ground-truth')
+            plt.plot(samples, emp_cdf, '--', label='Sample')
+            plt.xticks([])
+            plt.yticks([])
+            plt.xlim([xmin, xmax])
+            plt.ylim(bottom=0.)
+            if col == 0:
+                plt.ylabel(f'lambda = {1. / b_lap:.0E}')
+            if row == 0:
+                plt.title(f'u = {u_val:.0E}')
+            # plt.suptitle('CDFs')
+            # plt.legend()
+            plt.tight_layout()
+    print()
     print('Done!')
-
-    # Sort the samples
-    samples, _ = torch.sort(samples)
-
-    # Compute histogram
-    counts, bins = torch.histogram(samples, bins=10_000)
-
-    # Construct computation grid
-    xmin, xmax, n = 1e-6, 20., 10_000
-    x = torch.linspace(xmin, xmax, n, dtype=dtype)
-    dx = torch.diff(x)[0]
-
-    # Compute ground-truth
-    f_gt = fpdf_gig(a, b, p, x)
-    f_gt /= torch.sum(f_gt * dx)
-
-    # Histogram / PDF
-    plt.figure(figsize=(10, 10))
-    plt.plot(x, f_gt, label='Ground-truth')
-    plt.hist(bins[:-1], bins, weights=counts, density=True, label='Sample histogram')
-    plt.xlabel('$x$')
-    plt.ylabel('Probability Density')
-    plt.title('Generalized inverse Gaussian sampling check')
-    plt.xlim([xmin, xmax])
-    plt.ylim(bottom=0.)
-    plt.legend()
-    plt.tight_layout()
-
-    # CDF
-    # Compute the two CDFs
-    cdf = torch.cumsum(f_gt, dim=0) / torch.sum(f_gt)
-    emp_cdf = torch.cumsum(torch.ones_like(samples), dim=0) / num_samples
-
-    plt.figure(figsize=(10, 10))
-    plt.plot(x, cdf, label='Ground-truth')
-    plt.plot(samples, emp_cdf, '--', label='Sample')
-    plt.xlabel('$x$')
-    plt.title('Generalized inverse Gaussian sampling check')
-    plt.ylabel('Cumulative Density')
-    plt.xlim([xmin, xmax])
-    plt.ylim(bottom=0.)
-    plt.legend()
-    plt.tight_layout()
+    print(80 * '*')
     plt.show()
 
 
@@ -251,7 +274,7 @@ if __name__ == '__main__':
     device = 'cuda'
 
     # Check the sampler implementation
-    # gig_test_main()
+    gig_test_main()
 
     # Benchmark the sampler implementation
-    gig_benchmark_main()
+    # gig_benchmark_main()
