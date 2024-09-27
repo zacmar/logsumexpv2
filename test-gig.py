@@ -140,6 +140,14 @@ def fpdf_gig(a, b, p, z):
 
     return z ** (p - 1) * torch.exp(-0.5 * (a * z + b / z))
 
+def log_fpdf_gig(a, b, p, z):
+    # Basic sanity checks
+    assert a > 0.
+    assert b > 0.
+    assert torch.all(z > 0.)
+
+    return (p - 1) * torch.log(z) -0.5 * (a * z + b / z)
+
 
 def gig_test_main():
     print()
@@ -188,8 +196,11 @@ def gig_test_main():
             dx = torch.diff(x)[0]
 
             # Compute ground-truth
-            f_gt = fpdf_gig(a_gig, b_gig, p_gig, x)
-            f_gt /= torch.sum(f_gt * dx)
+            log_f_gt = log_fpdf_gig(a_gig, b_gig, p_gig, x)
+            cdf = torch.exp(torch.logcumsumexp(log_f_gt, dim=0))
+            normalizer = torch.clone(cdf[-1])
+            cdf /= normalizer
+            f_gt = torch.exp(log_f_gt - torch.log(normalizer) - torch.log(dx))
 
             # Histogram / PDF
             plt.figure(fig1.number)
@@ -210,7 +221,6 @@ def gig_test_main():
 
             # CDF
             # Compute the two CDFs
-            cdf = torch.cumsum(f_gt, dim=0) / torch.sum(f_gt)
             emp_cdf = torch.cumsum(torch.ones_like(samples), dim=0) / u.numel()
 
             plt.figure(fig2.number)
