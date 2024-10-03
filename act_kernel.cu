@@ -212,13 +212,27 @@ __global__ void cuda_gig_sampler_kernel(
     // Execution guard
     const int numel = a_in.size(0);
 
+    if (idx != 1) return;
+
+    printf("\nKernel call!");
+
+    /*
     if (idx >= numel)
         return;
+    */
 
     // Extract input arguments for current thread
     T a = a_in[idx];
     T b = b_in[idx];
     T p = p_in[idx];
+
+    #include <cstdio>
+    // if (idx == 0)
+    {
+        printf("\n a = %lf", a);
+        printf("\n b = %lf", b);
+        printf("\n p = %lf", p);
+    }
 
     // Initialize the random number generator
     curandState *state = states + idx;
@@ -229,20 +243,47 @@ __global__ void cuda_gig_sampler_kernel(
     T lam = p;
     T omega = sqrt(a * b);
 
+    // if (idx == 0)
+    {
+        printf("\n");
+        printf("\n lam = %lf", lam);
+        printf("\n omega = %lf", omega);
+    }
+
     // Swap or not
     bool swap = false;
-    if (lam < 0)
+    // if (lam < 0)
     {
         lam *= -1;
         swap = true;
     }
 
+    // if (idx == 0)
+    {
+        printf("\n");
+        printf("\n lam = %lf", lam);
+        printf("\n swap = %d", swap);
+    }
+
     // Compute alpha
     T alpha = sqrt(omega * omega + lam * lam) - lam;
+
+    // if (idx == 0)
+    {
+        printf("\n");
+        printf("\n alpha = %lf", alpha);
+    }
 
     // Find t
     T x = -psi(T(1), alpha, lam);
     T t = 0;
+
+    // if (idx == 0)
+    {
+        printf("\n");
+        printf("\n x = %lf", x);
+        printf("\n t = %lf", t);
+    }
 
     if ((x >= 0.5) && (x <= 2.))
     {
@@ -259,9 +300,22 @@ __global__ void cuda_gig_sampler_kernel(
         else t = log(4. / (alpha + 2. * lam));
     }
 
+    // if (idx == 0)
+    {
+        printf("\n");
+        printf("\n t = %lf", t);
+    }
+
     // Find s
     x = -psi(T(-1), alpha, lam);
     T s = 0;
+
+    // if (idx == 0)
+    {
+        printf("\n");
+        printf("\n x = %lf", x);
+        printf("\n s = %lf", s);
+    }
 
     if ((x >= 0.5) && (x <= 2.))
     {
@@ -280,18 +334,51 @@ __global__ void cuda_gig_sampler_kernel(
         else s = min(1. / lam, log(1. + 1. / alpha + sqrt(1. / (alpha * alpha) + 2. / alpha)));
     }
 
+    // if (idx == 0)
+    {
+        printf("\n");
+        printf("\n s = %lf", s);
+    }
+
     // Find auxiliary parameters
     T eta = -psi(t, alpha, lam);
     T zeta = -dpsi(t, alpha, lam);
     T theta = -psi(-s, alpha, lam);
+
+    printf("\n");
+    printf("\n -s = %lf", -s);
+    printf("\n alpha = %lf", alpha);
+    printf("\n lam = %lf", lam);
+
     T xi = dpsi(-s, alpha, lam);
 
+    printf("\n");
+    printf("\n eta = %lf", eta);
+    printf("\n zeta = %lf", zeta);
+    printf("\n theta = %lf", theta);
+    printf("\n xi = %lf", xi);
+
+    /*
     p = 1. / xi;
     T r = 1. / zeta;
 
     T td = t - r * eta;
     T sd = s - p * theta;
     T q = td + sd;
+
+    // if (idx == 0)
+    {
+        printf("\n");
+        printf("\n eta = %lf", eta);
+        printf("\n zeta = %lf", zeta);
+        printf("\n theta = %lf", theta);
+        printf("\n xi = %lf", xi);
+        printf("\n p = %lf", xi);
+        printf("\n r = %lf", r);
+        printf("\n td = %lf", td);
+        printf("\n sd = %lf", sd);
+        printf("\n q = %lf", q);
+    }
 
     // Random variate generation
     T rnd = 0.;
@@ -301,6 +388,11 @@ __global__ void cuda_gig_sampler_kernel(
         T U = curand_uniform(state);
         T V = curand_uniform(state);
         T W = curand_uniform(state);
+
+        printf("\n");
+        printf("%lf\n", U);
+        printf("%lf\n", V);
+        printf("%lf\n", W);
 
         if (U < (q / (p + q + r))) rnd = -sd + q * V;
         else if (U < ((q + r) / (p + q + r))) rnd = td - r * log(V);
@@ -313,6 +405,15 @@ __global__ void cuda_gig_sampler_kernel(
         if (W * g(rnd, sd, td, f1, f2) <= exp(psi(rnd, alpha, lam))) break;
     }
 
+    // if (idx == 0)
+    {
+        printf("\n");
+        printf("\n rnd = %lf", rnd);
+        printf("\n iters = %ld", iters);
+    }
+    */
+
+    /*
     // Transform back to the three-parameter version of the gig distribution
     rnd = exp(rnd) * (lam / omega + sqrt(1 + (lam * lam) / (omega * omega)));
     if (swap) rnd = 1. / rnd;
@@ -321,6 +422,7 @@ __global__ void cuda_gig_sampler_kernel(
     // Write output
     iters_out[idx] = iters;
     out[idx] = rnd;
+    */
 }
 
 template <typename T>
@@ -511,12 +613,17 @@ torch::Tensor cuda_categorical_sampler(
 }
 
 std::vector<torch::Tensor> cuda_gig_sampler(
-    const torch::Tensor a, const torch::Tensor b, const torch::Tensor p)
+    const torch::Tensor aa, const torch::Tensor bb, const torch::Tensor pp)
 {
 #ifdef CUDA_TIMING
   CudaTimer cut;
   cut.start();
 #endif
+
+    auto ooptions = torch::TensorOptions().dtype(torch::kFloat64).device(torch::kCUDA);
+    const torch::Tensor a = torch::ones({32, 24, 16, 16}, ooptions);
+    const torch::Tensor b = torch::ones({32, 24, 16, 16}, ooptions);
+    const torch::Tensor p = 0.5 * torch::ones({32, 24, 16, 16}, ooptions);
 
     // Flatten the input
     auto a_1d = a.contiguous().reshape(-1);
@@ -525,7 +632,8 @@ std::vector<torch::Tensor> cuda_gig_sampler(
 
     // Compute the number of threads and number of blocks
     const int numel = a_1d.numel();
-    const int block_size = 1024;
+    // const int block_size = 1024;
+    const int block_size = 512;
     const int div = numel / block_size;
     const int num_blocks = numel % block_size == 0 ? div : div + 1;
 
@@ -539,6 +647,11 @@ std::vector<torch::Tensor> cuda_gig_sampler(
     cudaMalloc((void **)&states, sizeof(curandState) * num_blocks * block_size);
 
     // Launch the kernel
+    #include <iostream>
+    std::cout << a_1d.scalar_type() << std::endl;
+    std::cout << b_1d.scalar_type() << std::endl;
+    std::cout << p_1d.scalar_type() << std::endl;
+    std::cout << out.scalar_type() << std::endl;
     AT_DISPATCH_FLOATING_TYPES(a_1d.scalar_type(), "logsumexp_cuda_gig_sampler", ([&]{
         cuda_gig_sampler_kernel<scalar_t><<<num_blocks, block_size>>>(
         a_1d.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
@@ -549,6 +662,7 @@ std::vector<torch::Tensor> cuda_gig_sampler(
         states);
     }));
     cudaSafeCall(cudaGetLastError());
+    cudaDeviceSynchronize();
 
     // Free the allocated memory for the states
     cudaFree(states);

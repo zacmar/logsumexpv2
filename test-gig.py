@@ -149,7 +149,7 @@ def log_fpdf_gig(a, b, p, z):
     return (p - 1) * torch.log(z) -0.5 * (a * z + b / z)
 
 
-def gig_test_main():
+def gig_test_main(dtype):
     print()
     print(80 * '*')
     print('Correctness check for the GIG sampler for 32 x 24 x 16 x 16 tensors')
@@ -157,11 +157,14 @@ def gig_test_main():
 
     # Laplace distributions with parameter b from 10^(-3) to 10^3
     rows, cols = 7, 7
-    fig1 = plt.figure(figsize=(2 * cols, 2 * rows))
-    fig2 = plt.figure(figsize=(2 * cols, 2 * rows))
+    # fig1 = plt.figure(figsize=(2 * cols, 2 * rows))
+    # fig2 = plt.figure(figsize=(2 * cols, 2 * rows))
     for row, b_lap in enumerate(tqdm(torch.logspace(-3, 3, rows))):
         # Response variables from 1e-6, 1e6
         for col, u_val in enumerate(torch.logspace(-3, 3, cols)):
+            if col > 0 or row > 0:
+                continue
+
             # Construct tensor with the same response variable
             shape = (32, 24, 16, 16)
 
@@ -170,7 +173,7 @@ def gig_test_main():
             b_gig = (u_val ** 2)
             p_gig = torch.tensor([0.5])
 
-            u = u_val * torch.ones(shape, dtype=torch.float32, device='cuda')
+            u = u_val * torch.ones(shape, dtype=dtype, device='cuda')
             a = a_gig.to('cuda') * torch.ones_like(u)
             b = (u ** 2)
             b = torch.maximum(b, 1e-6 * torch.ones_like(u))
@@ -179,65 +182,65 @@ def gig_test_main():
             # Draw the samples
             samples, _ = lse.gig_sampler(a, b, p)
             samples = samples.view(-1)
-
-            # Sort the samples
-            samples, _ = torch.sort(samples)
-            samples = samples.cpu()
-
-            # Compute histogram
-            counts, bins = torch.histogram(samples, bins=1_000)
-
-            # Compute value ranges
-            min_val, max_val = samples[0].item(), samples[-1].item()
-
-            # Construct computation grid
-            xmin, xmax, n = min(1e-15, min_val / 3), 1.05 * max_val, 10_000
-            x = torch.linspace(xmin, xmax, n, dtype=torch.float64)
-            dx = torch.diff(x)[0]
-
-            # Compute ground-truth
-            log_f_gt = log_fpdf_gig(a_gig, b_gig, p_gig, x)
-            cdf = torch.exp(torch.logcumsumexp(log_f_gt, dim=0))
-            normalizer = torch.clone(cdf[-1])
-            cdf /= normalizer
-            f_gt = torch.exp(log_f_gt - torch.log(normalizer) - torch.log(dx))
-
-            # Histogram / PDF
-            plt.figure(fig1.number)
-            plt.subplot(rows, cols, row * cols + col + 1)
-            plt.plot(x, f_gt, label='Ground-truth')
-            plt.hist(bins[:-1], bins, weights=counts, density=True, label='Sample histogram')
-            plt.xticks([])
-            plt.yticks([])
-            plt.xlim([xmin, xmax])
-            plt.ylim(bottom=0.)
-            if col == 0:
-                plt.ylabel(f'lambda = {1. / b_lap:.0E}')
-            if row == 0:
-                plt.title(f'u = {u_val:.0E}')
-            # plt.suptitle('PDF + Histogram')
-            # plt.legend()
-            plt.tight_layout()
-
-            # CDF
-            # Compute the two CDFs
-            emp_cdf = torch.cumsum(torch.ones_like(samples), dim=0) / u.numel()
-
-            plt.figure(fig2.number)
-            plt.subplot(rows, cols, row * cols + col + 1)
-            plt.plot(x, cdf, label='Ground-truth')
-            plt.plot(samples, emp_cdf, '--', label='Sample')
-            plt.xticks([])
-            plt.yticks([])
-            plt.xlim([xmin, xmax])
-            plt.ylim(bottom=0.)
-            if col == 0:
-                plt.ylabel(f'lambda = {1. / b_lap:.0E}')
-            if row == 0:
-                plt.title(f'u = {u_val:.0E}')
-            # plt.suptitle('CDFs')
-            # plt.legend()
-            plt.tight_layout()
+            #
+            # # Sort the samples
+            # samples, _ = torch.sort(samples)
+            # samples = samples.cpu()
+            #
+            # # Compute histogram
+            # counts, bins = torch.histogram(samples, bins=1_000)
+            #
+            # # Compute value ranges
+            # min_val, max_val = samples[0].item(), samples[-1].item()
+            #
+            # # Construct computation grid
+            # xmin, xmax, n = min(1e-15, min_val / 3), 1.05 * max_val, 10_000
+            # x = torch.linspace(xmin, xmax, n, dtype=torch.float64)
+            # dx = torch.diff(x)[0]
+            #
+            # # Compute ground-truth
+            # log_f_gt = log_fpdf_gig(a_gig, b_gig, p_gig, x)
+            # cdf = torch.exp(torch.logcumsumexp(log_f_gt, dim=0))
+            # normalizer = torch.clone(cdf[-1])
+            # cdf /= normalizer
+            # f_gt = torch.exp(log_f_gt - torch.log(normalizer) - torch.log(dx))
+            #
+            # # Histogram / PDF
+            # plt.figure(fig1.number)
+            # plt.subplot(rows, cols, row * cols + col + 1)
+            # plt.plot(x, f_gt, label='Ground-truth')
+            # plt.hist(bins[:-1], bins, weights=counts, density=True, label='Sample histogram')
+            # plt.xticks([])
+            # plt.yticks([])
+            # plt.xlim([xmin, xmax])
+            # plt.ylim(bottom=0.)
+            # if col == 0:
+            #     plt.ylabel(f'lambda = {1. / b_lap:.0E}')
+            # if row == 0:
+            #     plt.title(f'u = {u_val:.0E}')
+            # # plt.suptitle('PDF + Histogram')
+            # # plt.legend()
+            # plt.tight_layout()
+            #
+            # # CDF
+            # # Compute the two CDFs
+            # emp_cdf = torch.cumsum(torch.ones_like(samples), dim=0) / u.numel()
+            #
+            # plt.figure(fig2.number)
+            # plt.subplot(rows, cols, row * cols + col + 1)
+            # plt.plot(x, cdf, label='Ground-truth')
+            # plt.plot(samples, emp_cdf, '--', label='Sample')
+            # plt.xticks([])
+            # plt.yticks([])
+            # plt.xlim([xmin, xmax])
+            # plt.ylim(bottom=0.)
+            # if col == 0:
+            #     plt.ylabel(f'lambda = {1. / b_lap:.0E}')
+            # if row == 0:
+            #     plt.title(f'u = {u_val:.0E}')
+            # # plt.suptitle('CDFs')
+            # # plt.legend()
+            # plt.tight_layout()
     print()
     print('Done!')
     print(80 * '*')
@@ -279,12 +282,11 @@ def gig_benchmark_main():
 
 
 if __name__ == '__main__':
-    # CUDA entry point
-    dtype = th.float32
-    device = 'cuda'
+    # Specify the datatype
+    dtype = th.float64
 
     # Check the sampler implementation
-    gig_test_main()
+    gig_test_main(dtype)
 
     # Benchmark the sampler implementation
     # gig_benchmark_main()
