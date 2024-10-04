@@ -203,7 +203,10 @@ __global__ void cuda_gig_sampler_kernel(
   const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> p_in,
   torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> out,
   torch::PackedTensorAccessor32<long,1,torch::RestrictPtrTraits> iters_out,
-  curandState *states
+  curandState *states,
+  const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> u,
+  const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> v,
+  const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> w
   )
 {
     // Compute the thread index
@@ -214,8 +217,6 @@ __global__ void cuda_gig_sampler_kernel(
 
     if (idx >= numel)
         return;
-
-    if (idx > 0) return;
 
     // Extract input arguments for current thread
     T a = a_in[idx];
@@ -231,13 +232,6 @@ __global__ void cuda_gig_sampler_kernel(
     T lam = p;
     T omega = sqrt(a * b);
 
-    printf("\n");
-    printf("a     = %2.15lf\n", a);
-    printf("b     = %2.15lf\n", b);
-    printf("p     = %2.15lf\n", p);
-    printf("lam   = %2.15lf\n", lam);
-    printf("omega = %2.15lf\n", omega);
-
     // Swap or not
     bool swap = false;
     if (lam < 0)
@@ -248,13 +242,6 @@ __global__ void cuda_gig_sampler_kernel(
 
     // Compute alpha
     T alpha = sqrt(omega * omega + lam * lam) - lam;
-
-    printf("\n");
-    printf("lam   = %2.15lf\n", lam);
-    if (swap) printf("swap  = True\n");
-    else printf("swap  = False\n");
-    // printf("swap  = %d\n", swap);
-    printf("alpha = %2.15lf\n", alpha);
 
     // Find t
     T x = -psi(T(1), alpha, lam);
@@ -274,10 +261,6 @@ __global__ void cuda_gig_sampler_kernel(
         if ((alpha == 0) && (lam == 0)) t = 1;
         else t = log(4. / (alpha + 2. * lam));
     }
-
-    printf("\n");
-    printf("x     = %2.15lf\n", x);
-    printf("t     = %2.15lf\n", t);
 
     // Find s
     x = -psi(T(-1), alpha, lam);
@@ -300,10 +283,6 @@ __global__ void cuda_gig_sampler_kernel(
         else s = min(1. / lam, log(1. + 1. / alpha + sqrt(1. / (alpha * alpha) + 2. / alpha)));
     }
 
-    printf("\n");
-    printf("x     = %2.15lf\n", x);
-    printf("s     = %2.15lf\n", s);
-
     // Find auxiliary parameters
     T eta = -psi(t, alpha, lam);
     T zeta = -dpsi(t, alpha, lam);
@@ -317,49 +296,28 @@ __global__ void cuda_gig_sampler_kernel(
     T sd = s - p * theta;
     T q = td + sd;
 
-    printf("\n");
-    printf("eta   = %2.15lf\n", eta);
-    printf("zeta  = %2.15lf\n", zeta);
-    printf("theta = %2.15lf\n", theta);
-    printf("xi    = %2.15lf\n", xi);
-    printf("p     = %2.15lf\n", p);
-    printf("r     = %2.15lf\n", r);
-    printf("td    = %2.15lf\n", td);
-    printf("sd    = %2.15lf\n", sd);
-    printf("q     = %2.15lf\n", q);
-
     // Random variate generation
     T rnd = 0.;
     long iters = 0;
     while(true)
     {
-        // T U = curand_uniform(state);
-        // T V = curand_uniform(state);
-        // T W = curand_uniform(state);
-        T U = 0.548813503927325;
-        T V = 0.715189366372419;
-        T W = 0.602763376071644;
+        // TODO: Fix this hack
+        /*
+        T U = curand_uniform(state);
+        T V = curand_uniform(state);
+        T W = curand_uniform(state);
+        */
 
-        printf("\n");
-        printf("U     = %2.15lf\n", U);
-        printf("V     = %2.15lf\n", V);
-        printf("W     = %2.15lf\n", W);
+        T U = u[128 * idx + iters]; // curand_uniform(state);
+        T V = v[128 * idx + iters]; // curand_uniform(state);
+        T W = w[128 * idx + iters]; // curand_uniform(state);
 
-        if (U < (q / (p + q + r))) rnd = -sd + q * V;
-        else if (U < ((q + r) / (p + q + r))) rnd = td - r * log(V);
+        if (U < q / (p + q + r)) rnd = -sd + q * V;
+        else if (U < (q + r) / (p + q + r)) rnd = td - r * log(V);
         else rnd = -sd + p * log(V);
 
         T f1 = exp(-eta - zeta * (rnd - t));
         T f2 = exp(-theta + xi * (rnd + s));
-
-        printf("\n");
-        printf("rnd   = %2.15lf\n", rnd);
-        printf("f1    = %2.15lf\n", f1);
-        printf("f2    = %2.15lf\n", f2);
-        printf("W     = %2.15lf\n", W);
-        printf("g     = %2.15lf\n", g(rnd, sd, td, f1, f2));
-        printf("lhs   = %2.15lf\n", W * g(rnd, sd, td, f1, f2));
-        printf("rhs   = %2.15lf\n", exp(psi(rnd, alpha, lam)));
 
         iters++;
         if (W * g(rnd, sd, td, f1, f2) <= exp(psi(rnd, alpha, lam))) break;
@@ -367,14 +325,8 @@ __global__ void cuda_gig_sampler_kernel(
 
     // Transform back to the three-parameter version of the gig distribution
     rnd = exp(rnd) * (lam / omega + sqrt(1 + (lam * lam) / (omega * omega)));
-    printf("\n");
-    printf("rnd   = %2.15lf\n", rnd);
-
     if (swap) rnd = 1. / rnd;
-    printf("rnd   = %2.15lf\n", rnd);
-
     rnd /= sqrt(a / b);
-    printf("rnd   = %2.15lf\n", rnd);
 
     // Write output
     iters_out[idx] = iters;
@@ -599,6 +551,10 @@ std::vector<torch::Tensor> cuda_gig_sampler(
     cudaMalloc((void **)&states, sizeof(curandState) * num_blocks * block_size);
 
     // Launch the kernel
+    // TODO: Fix this hack
+    auto u = torch::rand({128 * numel}, a_1d.options());
+    auto v = torch::rand({128 * numel}, a_1d.options());
+    auto w = torch::rand({128 * numel}, a_1d.options());
     AT_DISPATCH_FLOATING_TYPES(a_1d.scalar_type(), "logsumexp_cuda_gig_sampler", ([&]{
         cuda_gig_sampler_kernel<scalar_t><<<num_blocks, block_size>>>(
         a_1d.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
@@ -606,7 +562,10 @@ std::vector<torch::Tensor> cuda_gig_sampler(
         p_1d.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
         out.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
         iters_out.packed_accessor32<long,1,torch::RestrictPtrTraits>(),
-        states);
+        states,
+        u.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
+        v.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
+        w.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>());
     }));
     cudaSafeCall(cudaGetLastError());
     cudaDeviceSynchronize();
