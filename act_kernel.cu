@@ -215,6 +215,8 @@ __global__ void cuda_gig_sampler_kernel(
     if (idx >= numel)
         return;
 
+    if (idx > 0) return;
+
     // Extract input arguments for current thread
     T a = a_in[idx];
     T b = b_in[idx];
@@ -229,6 +231,13 @@ __global__ void cuda_gig_sampler_kernel(
     T lam = p;
     T omega = sqrt(a * b);
 
+    printf("\n");
+    printf("a     = %2.15lf\n", a);
+    printf("b     = %2.15lf\n", b);
+    printf("p     = %2.15lf\n", p);
+    printf("lam   = %2.15lf\n", lam);
+    printf("omega = %2.15lf\n", omega);
+
     // Swap or not
     bool swap = false;
     if (lam < 0)
@@ -239,6 +248,13 @@ __global__ void cuda_gig_sampler_kernel(
 
     // Compute alpha
     T alpha = sqrt(omega * omega + lam * lam) - lam;
+
+    printf("\n");
+    printf("lam   = %2.15lf\n", lam);
+    if (swap) printf("swap  = True\n");
+    else printf("swap  = False\n");
+    // printf("swap  = %d\n", swap);
+    printf("alpha = %2.15lf\n", alpha);
 
     // Find t
     T x = -psi(T(1), alpha, lam);
@@ -258,6 +274,10 @@ __global__ void cuda_gig_sampler_kernel(
         if ((alpha == 0) && (lam == 0)) t = 1;
         else t = log(4. / (alpha + 2. * lam));
     }
+
+    printf("\n");
+    printf("x     = %2.15lf\n", x);
+    printf("t     = %2.15lf\n", t);
 
     // Find s
     x = -psi(T(-1), alpha, lam);
@@ -280,6 +300,10 @@ __global__ void cuda_gig_sampler_kernel(
         else s = min(1. / lam, log(1. + 1. / alpha + sqrt(1. / (alpha * alpha) + 2. / alpha)));
     }
 
+    printf("\n");
+    printf("x     = %2.15lf\n", x);
+    printf("s     = %2.15lf\n", s);
+
     // Find auxiliary parameters
     T eta = -psi(t, alpha, lam);
     T zeta = -dpsi(t, alpha, lam);
@@ -292,6 +316,18 @@ __global__ void cuda_gig_sampler_kernel(
     T td = t - r * eta;
     T sd = s - p * theta;
     T q = td + sd;
+
+    printf("\n");
+    printf("eta   = %2.15lf\n", eta);
+    printf("zeta  = %2.15lf\n", zeta);
+    printf("theta = %2.15lf\n", theta);
+    printf("xi    = %2.15lf\n", xi);
+    printf("p     = %2.15lf\n", p);
+    printf("r     = %2.15lf\n", r);
+    printf("td    = %2.15lf\n", td);
+    printf("sd    = %2.15lf\n", sd);
+    printf("q     = %2.15lf\n", q);
+    return;
 
     // Random variate generation
     T rnd = 0.;
@@ -551,6 +587,7 @@ std::vector<torch::Tensor> cuda_gig_sampler(
         states);
     }));
     cudaSafeCall(cudaGetLastError());
+    cudaDeviceSynchronize();
 
     // Free the allocated memory for the states
     cudaFree(states);
