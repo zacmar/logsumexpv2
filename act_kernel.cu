@@ -327,16 +327,23 @@ __global__ void cuda_gig_sampler_kernel(
     printf("td    = %2.15lf\n", td);
     printf("sd    = %2.15lf\n", sd);
     printf("q     = %2.15lf\n", q);
-    return;
 
     // Random variate generation
     T rnd = 0.;
     long iters = 0;
     while(true)
     {
-        T U = curand_uniform(state);
-        T V = curand_uniform(state);
-        T W = curand_uniform(state);
+        // T U = curand_uniform(state);
+        // T V = curand_uniform(state);
+        // T W = curand_uniform(state);
+        T U = 0.548813503927325;
+        T V = 0.715189366372419;
+        T W = 0.602763376071644;
+
+        printf("\n");
+        printf("U     = %2.15lf\n", U);
+        printf("V     = %2.15lf\n", V);
+        printf("W     = %2.15lf\n", W);
 
         if (U < (q / (p + q + r))) rnd = -sd + q * V;
         else if (U < ((q + r) / (p + q + r))) rnd = td - r * log(V);
@@ -345,14 +352,29 @@ __global__ void cuda_gig_sampler_kernel(
         T f1 = exp(-eta - zeta * (rnd - t));
         T f2 = exp(-theta + xi * (rnd + s));
 
+        printf("\n");
+        printf("rnd   = %2.15lf\n", rnd);
+        printf("f1    = %2.15lf\n", f1);
+        printf("f2    = %2.15lf\n", f2);
+        printf("W     = %2.15lf\n", W);
+        printf("g     = %2.15lf\n", g(rnd, sd, td, f1, f2));
+        printf("lhs   = %2.15lf\n", W * g(rnd, sd, td, f1, f2));
+        printf("rhs   = %2.15lf\n", exp(psi(rnd, alpha, lam)));
+
         iters++;
         if (W * g(rnd, sd, td, f1, f2) <= exp(psi(rnd, alpha, lam))) break;
     }
 
     // Transform back to the three-parameter version of the gig distribution
     rnd = exp(rnd) * (lam / omega + sqrt(1 + (lam * lam) / (omega * omega)));
+    printf("\n");
+    printf("rnd   = %2.15lf\n", rnd);
+
     if (swap) rnd = 1. / rnd;
+    printf("rnd   = %2.15lf\n", rnd);
+
     rnd /= sqrt(a / b);
+    printf("rnd   = %2.15lf\n", rnd);
 
     // Write output
     iters_out[idx] = iters;
