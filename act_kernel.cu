@@ -568,7 +568,6 @@ std::vector<torch::Tensor> cuda_gig_sampler(
         w.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>());
     }));
     cudaSafeCall(cudaGetLastError());
-    cudaDeviceSynchronize();
 
     // Free the allocated memory for the states
     cudaFree(states);
