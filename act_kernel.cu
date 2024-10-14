@@ -210,10 +210,10 @@ __global__ void cuda_gig_sampler_kernel(
   )
 {
     // Compute the thread index
-    const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    const auto idx = blockIdx.x * blockDim.x + threadIdx.x;
 
     // Execution guard
-    const int numel = a_in.size(0);
+    const auto numel = a_in.size(0);
 
     if (idx >= numel)
         return;
@@ -308,9 +308,9 @@ __global__ void cuda_gig_sampler_kernel(
         T W = curand_uniform(state);
         */
 
-        T U = u[128 * idx + iters]; // curand_uniform(state);
-        T V = v[128 * idx + iters]; // curand_uniform(state);
-        T W = w[128 * idx + iters]; // curand_uniform(state);
+        T U = u[64 * idx + iters]; // curand_uniform(state);
+        T V = v[64 * idx + iters]; // curand_uniform(state);
+        T W = w[64 * idx + iters]; // curand_uniform(state);
 
         if (U < q / (p + q + r)) rnd = -sd + q * V;
         else if (U < (q + r) / (p + q + r)) rnd = td - r * log(V);
@@ -534,12 +534,12 @@ std::vector<torch::Tensor> cuda_gig_sampler(
     auto p_1d = p.contiguous().reshape(-1);
 
     // Compute the number of threads and number of blocks
-    const int numel = a_1d.numel();
+    const auto numel = a_1d.numel();
     // NOTE: For float64 we run out of register memory for 1024 threads per block and
     // the GIG sampler returns all zeros in that case as it crashes
-    const int block_size = (a_1d.dtype() == torch::kFloat32) ? 1024 : 512;
-    const int div = numel / block_size;
-    const int num_blocks = numel % block_size == 0 ? div : div + 1;
+    const auto block_size = (a_1d.dtype() == torch::kFloat32) ? 1024 : 512;
+    const auto div = numel / block_size;
+    const auto num_blocks = numel % block_size == 0 ? div : div + 1;
 
     // Construct output buffers
     auto out = torch::zeros_like(a_1d);
@@ -552,9 +552,9 @@ std::vector<torch::Tensor> cuda_gig_sampler(
 
     // Launch the kernel
     // TODO: Fix this hack
-    auto u = torch::rand({128 * numel}, a_1d.options());
-    auto v = torch::rand({128 * numel}, a_1d.options());
-    auto w = torch::rand({128 * numel}, a_1d.options());
+    auto u = torch::rand({64 * numel}, a_1d.options());
+    auto v = torch::rand({64 * numel}, a_1d.options());
+    auto w = torch::rand({64 * numel}, a_1d.options());
     AT_DISPATCH_FLOATING_TYPES(a_1d.scalar_type(), "logsumexp_cuda_gig_sampler", ([&]{
         cuda_gig_sampler_kernel<scalar_t><<<num_blocks, block_size>>>(
         a_1d.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
