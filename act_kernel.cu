@@ -196,18 +196,14 @@ inline __device__ T g(T x, T sd, T td, T f1, T f2)
     return f2;
 }
 
+
 template <typename T>
 __global__ void cuda_gig_sampler_kernel(
   const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> a_in,
   const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> b_in,
   const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> p_in,
   torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> out,
-  torch::PackedTensorAccessor32<long,1,torch::RestrictPtrTraits> iters_out,
-  curandState *states,
-  const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> u,
-  const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> v,
-  const torch::PackedTensorAccessor32<T,1,torch::RestrictPtrTraits> w
-  )
+  curandState *states, int seed)
 {
     // Compute the thread index
     const auto idx = blockIdx.x * blockDim.x + threadIdx.x;
@@ -224,8 +220,9 @@ __global__ void cuda_gig_sampler_kernel(
     T p = p_in[idx];
 
     // Initialize the random number generator
-    curandState *state = states + idx;
-    curand_init(1234, idx, 0, state);
+    int id = threadIdx.x + blockIdx.x * blockDim.x;
+    curand_init(seed, id, 0, &states[id]);
+    curandState local_state = states[idx];
 
     // GIG sampling logic
     // Construct lambda and omega
@@ -246,71 +243,58 @@ __global__ void cuda_gig_sampler_kernel(
     // Find t
     T x = -psi(T(1), alpha, lam);
     T t = 0;
-
-    if ((x >= 0.5) && (x <= 2.))
-    {
-        t = 1;
-    }
-    else if (x > 2.)
-    {
-        if ((alpha == 0) && (lam == 0)) t = 1;
-        else t = sqrt(2. / (alpha + lam));
-    }
-    else
-    {
-        if ((alpha == 0) && (lam == 0)) t = 1;
-        else t = log(4. / (alpha + 2. * lam));
-    }
-
-    // Find s
-    x = -psi(T(-1), alpha, lam);
     T s = 0;
 
     if ((x >= 0.5) && (x <= 2.))
     {
+        t = 1;
         s = 1;
     }
     else if (x > 2.)
     {
-        if ((alpha == 0) && (lam == 0)) s = 1;
-        else s = sqrt(4. / (alpha * cosh(T(1)) + lam));
+        if ((alpha == 0) && (lam == 0)) {
+          t = 1;
+          s = 1;
+        }
+        else {
+          t = sqrt(2. / (alpha + lam));
+          s = sqrt(4. / (alpha * cosh(T(1)) + lam));
+        }
     }
     else
     {
-        if ((alpha == 0) && (lam == 0)) s = 1;
-        else if (alpha == 0) s = 1. / lam;
-        else if (lam == 0) s = log(1. + 1. / alpha + sqrt(1. / (alpha * alpha) + 2. / alpha));
-        else s = min(1. / lam, log(1. + 1. / alpha + sqrt(1. / (alpha * alpha) + 2. / alpha)));
+        if ((alpha == 0) && (lam == 0)) {
+          t = 1;
+          s = 1;
+        }
+        else {
+          t = log(4. / (alpha + 2. * lam));
+          if (alpha == 0) s = 1. / lam;
+          else if (lam == 0) s = log(1. + 1. / alpha + sqrt(1. / (alpha * alpha) + 2. / alpha));
+          else s = min(1. / lam, log(1. + 1. / alpha + sqrt(1. / (alpha * alpha) + 2. / alpha)));
+        }
     }
 
     // Find auxiliary parameters
-    T eta = -psi(t, alpha, lam);
-    T zeta = -dpsi(t, alpha, lam);
-    T theta = -psi(-s, alpha, lam);
-    T xi = dpsi(-s, alpha, lam);
+    const T eta = -psi(t, alpha, lam);
+    const T zeta = -dpsi(t, alpha, lam);
+    const T theta = -psi(-s, alpha, lam);
+    const T xi = dpsi(-s, alpha, lam);
 
     p = 1. / xi;
-    T r = 1. / zeta;
 
-    T td = t - r * eta;
-    T sd = s - p * theta;
-    T q = td + sd;
+    const T r = 1. / zeta;
+    const T td = t - r * eta;
+    const T sd = s - p * theta;
+    const T q = td + sd;
 
     // Random variate generation
     T rnd = 0.;
-    long iters = 0;
     while(true)
     {
-        // TODO: Fix this hack
-        /*
-        T U = curand_uniform(state);
-        T V = curand_uniform(state);
-        T W = curand_uniform(state);
-        */
-
-        T U = u[64 * idx + iters]; // curand_uniform(state);
-        T V = v[64 * idx + iters]; // curand_uniform(state);
-        T W = w[64 * idx + iters]; // curand_uniform(state);
+        const T U = curand_uniform(&local_state);
+        const T V = curand_uniform(&local_state);
+        const T W = curand_uniform(&local_state);
 
         if (U < q / (p + q + r)) rnd = -sd + q * V;
         else if (U < (q + r) / (p + q + r)) rnd = td - r * log(V);
@@ -319,7 +303,6 @@ __global__ void cuda_gig_sampler_kernel(
         T f1 = exp(-eta - zeta * (rnd - t));
         T f2 = exp(-theta + xi * (rnd + s));
 
-        iters++;
         if (W * g(rnd, sd, td, f1, f2) <= exp(psi(rnd, alpha, lam))) break;
     }
 
@@ -329,7 +312,6 @@ __global__ void cuda_gig_sampler_kernel(
     rnd /= sqrt(a / b);
 
     // Write output
-    iters_out[idx] = iters;
     out[idx] = rnd;
 }
 
@@ -520,7 +502,7 @@ torch::Tensor cuda_categorical_sampler(
   return out.reshape({C, B, H, W}).permute({1, 0, 2, 3}).contiguous();
 }
 
-std::vector<torch::Tensor> cuda_gig_sampler(
+torch::Tensor cuda_gig_sampler(
     const torch::Tensor a, const torch::Tensor b, const torch::Tensor p)
 {
 #ifdef CUDA_TIMING
@@ -547,25 +529,17 @@ std::vector<torch::Tensor> cuda_gig_sampler(
     auto iters_out = torch::zeros({numel}, options);
 
     // Construct the random states for the random number generators
-    curandState *states = NULL;
+    curandState *states;
     cudaMalloc((void **)&states, sizeof(curandState) * num_blocks * block_size);
 
     // Launch the kernel
-    // TODO: Fix this hack
-    auto u = torch::rand({64 * numel}, a_1d.options());
-    auto v = torch::rand({64 * numel}, a_1d.options());
-    auto w = torch::rand({64 * numel}, a_1d.options());
     AT_DISPATCH_FLOATING_TYPES(a_1d.scalar_type(), "logsumexp_cuda_gig_sampler", ([&]{
         cuda_gig_sampler_kernel<scalar_t><<<num_blocks, block_size>>>(
         a_1d.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
         b_1d.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
         p_1d.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
         out.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
-        iters_out.packed_accessor32<long,1,torch::RestrictPtrTraits>(),
-        states,
-        u.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
-        v.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
-        w.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>());
+        states, rand());
     }));
     cudaSafeCall(cudaGetLastError());
 
@@ -577,10 +551,7 @@ std::vector<torch::Tensor> cuda_gig_sampler(
   std::cout << "forward time " << cut.elapsed() << "ms" << std::endl;
 #endif
 
-  return {
-    out.reshape(a.sizes()).contiguous(),
-    iters_out.reshape(a.sizes()).contiguous()
-  };
+  return out.reshape(a.sizes()).contiguous();
 }
 
 std::vector<torch::Tensor> cuda_logsumexp_pot_act_backward(

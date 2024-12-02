@@ -11,7 +11,7 @@ torch::Tensor cuda_categorical_sampler(
     const torch::Tensor x, const torch::Tensor weight, const torch::Tensor mu,
     const torch::Tensor sigma);
 
-std::vector<torch::Tensor> cuda_gig_sampler(
+torch::Tensor cuda_gig_sampler(
     const torch::Tensor a, const torch::Tensor b, const torch::Tensor p);
 
 std::vector<torch::Tensor> cuda_logsumexp_pot_act_backward(
@@ -49,7 +49,7 @@ categorical_sampler(const torch::Tensor x, const torch::Tensor weight,
   return cuda_categorical_sampler(x, weight, mu, sigma);
 }
 
-std::vector<torch::Tensor>
+torch::Tensor
 gig_sampler(const torch::Tensor a, const torch::Tensor b, const torch::Tensor p) {
   CHECK_INPUT(a);
   CHECK_INPUT(b);
