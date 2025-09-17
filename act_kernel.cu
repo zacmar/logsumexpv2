@@ -517,9 +517,9 @@ torch::Tensor cuda_gig_sampler(
 
     // Compute the number of threads and number of blocks
     const auto numel = a_1d.numel();
-    // NOTE: For float64 we run out of register memory for 1024 threads per block and
-    // the GIG sampler returns all zeros in that case as it crashes
-    const auto block_size = (a_1d.dtype() == torch::kFloat32) ? 1024 : 512;
+    // NOTE: For float64 we run out of register memory for 1024 threads per
+    // block and the GIG sampler returns all zeros in that case as it crashes
+    const auto block_size = (a_1d.dtype() == torch::kFloat32) ? 1024 : 256;
     const auto div = numel / block_size;
     const auto num_blocks = numel % block_size == 0 ? div : div + 1;
 
@@ -541,6 +541,9 @@ torch::Tensor cuda_gig_sampler(
         out.packed_accessor32<scalar_t,1,torch::RestrictPtrTraits>(),
         states, rand());
     }));
+// TORCH_CHECK(cudaDeviceSynchronize() == cudaSuccess,
+//             "cuda_gig_sampler_kernel failed: ",
+//             cudaGetErrorString(cudaGetLastError()));
     cudaSafeCall(cudaGetLastError());
 
     // Free the allocated memory for the states
